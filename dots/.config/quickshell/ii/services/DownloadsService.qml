@@ -8,6 +8,7 @@ import Quickshell.Io
 import qs
 import qs.services
 import qs.modules.common
+import qs.modules.common.functions
 
 /**
  * Bridge to scripts/ytdl/ytdl.py, the JSON front for yt-dlp. The downloads themselves run
@@ -267,7 +268,9 @@ Singleton {
     readonly property string _jobsDir: `${Directories.home.toString().replace("file://", "")}/.local/state/ytdl/jobs`
     Process {
         id: jobsWatch
-        command: ["sh", "-c", `mkdir -p '${root._jobsDir}' && exec inotifywait -m -q -e create,moved_to,modify '${root._jobsDir}'`]
+        // A reload or a crash used to leave this event monitor orphaned, one more per
+        // restart; pdeath ties it to the shell, however the shell goes down.
+        command: ProcUtils.pdeath(["sh", "-c", `mkdir -p '${root._jobsDir}' && exec inotifywait -m -q -e create,moved_to,modify '${root._jobsDir}'`])
         running: root.armed && GlobalStates.islandOwnsProgress
         stdout: SplitParser {
             onRead: line => root._poked = true

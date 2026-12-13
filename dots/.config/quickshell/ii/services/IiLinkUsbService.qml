@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.modules.common
+import qs.modules.common.functions
 import qs.services
 
 /**
@@ -83,7 +84,9 @@ Singleton {
     Process {
         id: monitor
         running: root.active
-        command: ["udevadm", "monitor", "--udev", "--subsystem-match=usb"]
+        // pdeath so a shell reload or crash does not leave this monitor behind; a
+        // silent event monitor survives the dead stdout otherwise.
+        command: ProcUtils.pdeath(["udevadm", "monitor", "--udev", "--subsystem-match=usb"])
         stdout: SplitParser {
             onRead: line => {
                 if (line.startsWith("UDEV"))
