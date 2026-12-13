@@ -91,6 +91,8 @@ Rectangle {
                         required property var modelData
                         readonly property bool hasMounted: Number(modelData.mountedCount ?? 0) > 0 && Number(modelData.mountedTotal ?? 0) > 0
                         readonly property real totalB: Math.max(1, Number(modelData.mountedTotal ?? 0))
+                        // Mounted, but reporting no size (an ii-link phone, for one)
+                        readonly property bool sizeless: !drvCard.hasMounted && String(modelData.primaryMount ?? "").length > 0
                         readonly property real usedB: drvCard.hasMounted ? Math.max(0, Number(modelData.mountedUsed ?? 0)) : 0
                         readonly property real pct: drvCard.hasMounted ? Math.max(0, Math.min(1, usedB / totalB)) : 0
                         readonly property real capB: Number(modelData.diskSize ?? 0) > 0
@@ -203,8 +205,9 @@ Rectangle {
                                             Layout.fillWidth: true
                                             elide: Text.ElideRight
                                             text: drvCard.hasMounted
-                                                ? (drvCard.capB > 0 ? Translation.tr("%1 free").arg(Fmt.fmtSize(drvCard.modelData.mountedFree, 0)) : Translation.tr("Connected"))
-                                                : Translation.tr("Unmounted · %1").arg(Fmt.fmtSize(drvCard.modelData.unmountedTotal || drvCard.capB, 0))
+                                                ? Translation.tr("%1 free").arg(Fmt.fmtSize(drvCard.modelData.mountedFree, 0))
+                                                : (drvCard.sizeless ? Translation.tr("Connected")
+                                                    : Translation.tr("Unmounted · %1").arg(Fmt.fmtSize(drvCard.modelData.unmountedTotal || drvCard.capB, 0)))
                                             font.pixelSize: 11
                                             font.weight: Font.DemiBold
                                             font.variableAxes: FileManagerStyle.axesCondensed
@@ -287,7 +290,7 @@ Rectangle {
                                                 }
 
                                                 StyledText {
-                                                    text: drvCard.narrowCard
+                                                    text: partBtn.pMounted && partBtn.pTotal <= 0 ? Translation.tr("Connected") : drvCard.narrowCard
                                                         ? (partBtn.pMounted ? `${Math.round(partBtn.pRatio * 100)}%` : Translation.tr("Mount"))
                                                         : (partBtn.pMounted
                                                             ? `${Math.round(partBtn.pRatio * 100)}% · ${Fmt.fmtSize(Math.max(0, partBtn.pTotal - partBtn.pUsed), 0)}`

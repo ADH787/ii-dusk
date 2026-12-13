@@ -294,7 +294,7 @@ ColumnLayout {
                                     }
 
                                     StyledText {
-                                        text: ovPart.pMounted
+                                        text: ovPart.pMounted && ovPart.pTotal <= 0 ? Translation.tr("Connected") : ovPart.pMounted
                                             ? `${ovPart.pPct}% · ${Fmt.fmtSize(Math.max(0, ovPart.pTotal - ovPart.pUsed), 0)} free`
                                             : Translation.tr("Unmounted · %1").arg(Fmt.fmtSize(ovPart.pTotal, 0))
                                         font.family: FileManagerStyle.fontDigits
