@@ -1627,7 +1627,7 @@ Singleton {
     property string pendingPersistentModelId: ""
     readonly property string defaultModelId: {
         const explicit = Persistent.states?.ai?.defaultModelId ?? "";
-        return explicit.length > 0 ? explicit : (Persistent.states?.ai?.modelId ?? "");
+        return root.catalog.successorId(explicit.length > 0 ? explicit : (Persistent.states?.ai?.modelId ?? ""));
     }
     readonly property real defaultTemperature: {
         const explicit = Persistent.states?.ai?.defaultTemperature ?? -1;
@@ -2261,7 +2261,7 @@ Singleton {
     // first provider, so a model that disappeared keeps the account it was
     // billed to.
     readonly property string currentModelId: {
-        const wanted = root.sessionModelId.length > 0 ? root.sessionModelId : root.defaultModelId;
+        const wanted = root.catalog.successorId(root.sessionModelId.length > 0 ? root.sessionModelId : root.defaultModelId);
         if (root.catalog.models[wanted])
             return wanted;
         const provider = root.providers[wanted.split(":")[0]] ?? root.providers[root.providerIds[0] ?? ""] ?? null;
@@ -8505,6 +8505,7 @@ Singleton {
         root.contextCutMessageId = "";
         root.prunedTurnCount = 0;
         root.sessionModelId = session.modelId ?? root.defaultModelId;
+        root.sessionModelId = root.catalog.successorId(root.sessionModelId);
         root.temperature = typeof session.temperature === "number" ? session.temperature : root.defaultTemperature;
         root.thinkingLevel = root.thinkingLevels.indexOf(session.thinking) >= 0 ? session.thinking : root.defaultThinkingLevel;
         root.sessionResponseMode = AiResponseProfiles.responseModes.indexOf(String(session.responseMode ?? "")) >= 0 ? String(session.responseMode) : "";
@@ -8533,6 +8534,11 @@ Singleton {
             return;
         if (state.defaultModelId.length === 0)
             state.defaultModelId = state.modelId;
+        for (const key of ["defaultModelId", "modelId"]) {
+            const next = root.catalog.successorId(state[key]);
+            if (next !== state[key])
+                state[key] = next;
+        }
         if (state.defaultTemperature < 0)
             state.defaultTemperature = state.temperature;
         if (state.defaultThinkingLevel.length === 0)

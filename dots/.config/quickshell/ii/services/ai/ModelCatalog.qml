@@ -419,6 +419,21 @@ QtObject {
         }));
         return entries.length > 0 ? entries : [{value: "auto/default", title: Translation.tr("OpenCode configured model")}];
     }
+    // Claude, Codex and OpenCode run on their CLI sign-ins here, so the API-key
+    // providers for the same services are not offered.
+    readonly property var keyRouteProviders: ["anthropic", "opencode"]
+
+    /** Ids saved while those providers existed continue on the signed-in agent. */
+    function successorId(id: string): string {
+        const saved = String(id ?? "");
+        const provider = saved.split(":")[0];
+        if (!catalog.keyRouteProviders.includes(provider))
+            return saved;
+        if (provider === "opencode")
+            return "opencode-server:";
+        return "claude:" + (["haiku", "sonnet", "opus"].find(family => saved.includes(family)) ?? "default");
+    }
+
     readonly property var providers: {
         const result = {};
         const policy = Number(Config.options?.policies?.ai ?? 1);
@@ -427,6 +442,8 @@ QtObject {
         for (let i = 0; i < catalog.providerDefs.length; i++) {
             const def = catalog.providerDefs[i];
             if (policy === 0)
+                continue;
+            if (catalog.keyRouteProviders.includes(def.id))
                 continue;
             let entries = (def.models ?? []).slice();
             if (def.id === "ollama")
