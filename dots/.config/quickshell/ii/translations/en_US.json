@@ -17988,5 +17988,15 @@
     "Allow USB debugging for this PC on the phone": "Allow USB debugging for this PC on the phone",
     "Set up the Hyprglass plugin and choose which apps use it": "Set up the Hyprglass plugin and choose which apps use it",
     "Use the link over a USB cable, with no network": "Use the link over a USB cable, with no network",
-    "Search by city or timezone": "Search by city or timezone"
+    "Search by city or timezone": "Search by city or timezone",
+    "Hebrew": "Hebrew",
+    "Tasks are stored locally on disk in your profile (~/.config/quickshell/ii/todo.json). No network connection or account is required.": "Tasks are stored locally on disk in your profile (~/.config/quickshell/ii/todo.json). No network connection or account is required.",
+    "Hide partitions": "Hide partitions",
+    "Show %1 partitions": "Show %1 partitions",
+    "Hide subvolumes": "Hide subvolumes",
+    "Show %1 subvolumes": "Show %1 subvolumes",
+    "%1 of %2 across %3 mounted · %4 unmounted (%5)": "%1 of %2 across %3 mounted · %4 unmounted (%5)",
+    "Nothing mounted · %1 unmounted (%2)": "Nothing mounted · %1 unmounted (%2)",
+    "No storage found": "No storage found",
+    "Unmounted · %1": "Unmounted · %1"
 }

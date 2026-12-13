@@ -54,6 +54,7 @@ QtObject {
     property var recentSearches: []           // up to 10 recent search strings
     property var savedTabHistory: []          // [{ history: [...], idx: n }] per saved tab (session restore)
     property var sidebarGroups: defaultSidebarGroups() // [{ id, title, hidden, custom, order:[], hiddenRows:[], pins:[] }]
+    property var sideCollapsedRows: [] // keys of sidebar tree rows (drives, partitions) folded shut
     property var smartFolders: defaultSmartFolders()   // [{ id: "smart:...", name, icon, hue, scope, recursive, includeFolders, conds: [{ id, field, op, value }] }]
     property var workspaces: defaultWorkspaces()       // [{ id, name, desc, icon, hue, items:[], columns:[], notes }]
     property var rules: defaultRules()                 // [{ id, name, enabled, event, schedule, folder, recursive, conds:[], actions:[], runsToday, total, last, history:[], hue }]
@@ -1201,6 +1202,40 @@ QtObject {
         store.clip = null;
     }
 
+    // Open a storage root, mounting it first when needed (block device or ii-link phone).
+    function openOrMountRoot(entry, paneIndex): void {
+        if (!entry)
+            return;
+        const isMounted = entry.mounted !== false && String(entry.mount ?? "").length > 0;
+        if (isMounted) {
+            store.navigate(String(entry.mount ?? "/"), paneIndex);
+        } else if (entry.iiLinkDev) {
+            const dev = String(entry.iiLinkDev);
+            const lbl = String(entry.label ?? dev);
+            store.showToast(Translation.tr("Connecting to %1…").arg(lbl), "smartphone", "", null);
+            FileManagerService.mountIiLinkPhone(dev, res => {
+                if (res && res.ok && res.mount) {
+                    store.navigate(String(res.mount), paneIndex);
+                    store.showToast(Translation.tr("Connected to %1").arg(lbl), "smartphone", "", null);
+                } else {
+                    store.showToast(String(res?.error ?? Translation.tr("Could not connect to %1").arg(lbl)), "error", "", null);
+                }
+            });
+        } else if (entry.device) {
+            const dev = String(entry.device);
+            const lbl = String(entry.label ?? dev);
+            store.showToast(Translation.tr("Mounting %1…").arg(lbl), "hard_drive", "", null);
+            FileManagerService.mountDevice(dev, res => {
+                if (res && res.ok && res.mount) {
+                    store.navigate(String(res.mount), paneIndex);
+                    store.showToast(Translation.tr("Mounted %1").arg(lbl), "check_circle", "", null);
+                } else {
+                    store.showToast(String(res?.error ?? Translation.tr("Failed to mount %1").arg(lbl)), "error", "", null);
+                }
+            });
+        }
+    }
+
     function showToast(text: string, icon: string, undoLabel: string, undoFn): void {
         store.toast = {
             id: store._newId("toast"),
@@ -1306,6 +1341,8 @@ QtObject {
             store.savedTabHistory = parsed.savedTabHistory;
         if (Array.isArray(parsed.sidebarGroups) && parsed.sidebarGroups.length > 0)
             store.sidebarGroups = store._mergeSidebarGroups(parsed.sidebarGroups);
+        if (Array.isArray(parsed.sideCollapsedRows))
+            store.sideCollapsedRows = parsed.sideCollapsedRows.map(k => String(k));
         if (Array.isArray(parsed.smartFolders) && parsed.smartFolders.length > 0) {
             const dl = FileUtils.trimFileProtocol(Directories.downloads) || ((FileUtils.trimFileProtocol(Directories.home) || "/home") + "/Downloads");
             store.smartFolders = parsed.smartFolders.map(sf => {
@@ -1371,6 +1408,7 @@ QtObject {
             recentSearches: store.recentSearches,
             savedTabHistory: store.savedTabHistory,
             sidebarGroups: store.sidebarGroups,
+            sideCollapsedRows: store.sideCollapsedRows,
             smartFolders: store.smartFolders,
             workspaces: store.workspaces,
             rules: store.rules,
@@ -1681,6 +1719,17 @@ QtObject {
             store.patchSideGroup(groupId, { hiddenRows: hr });
             return;
         }
+    }
+
+    function toggleSideRowExpanded(rowKey: string): void {
+        const next = (store.sideCollapsedRows ?? []).slice();
+        const idx = next.indexOf(rowKey);
+        if (idx >= 0)
+            next.splice(idx, 1);
+        else
+            next.push(rowKey);
+        store.sideCollapsedRows = next;
+        store.scheduleSave();
     }
 
     function nudgeSideRow(groupId: string, rowKey: string, currentKeys, delta: int): void {
