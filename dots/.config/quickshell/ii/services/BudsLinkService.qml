@@ -35,6 +35,13 @@ Singleton {
     // Life Q30) is not a BudsLink device, so holding its ~200 MB gjs service alive
     // is pure waste. Reset when the audio candidate goes away (see below).
     property bool _candidateUnsupported: false
+    // Bridge runs that ended in an error. At the limit it stays off until the audio device
+    // reconnects or the setting is switched, so a missing gjs is not respawned every 2 s.
+    property int _failures: 0
+    readonly property int _maxFailures: 3
+    readonly property bool integrationEnabled: Config.ready && (Config.options?.bluetooth?.budsLink?.enabled ?? false)
+
+    onIntegrationEnabledChanged: root._failures = 0
 
     // Canonical bridge script path
     readonly property string bridgeScriptPath: Quickshell.shellPath("scripts/budslink/bridge.js")
@@ -177,8 +184,7 @@ Singleton {
     }
 
     readonly property bool shouldBridgeRun: {
-        if (Config.ready && Config.options && Config.options.bluetooth &&
-            Config.options.bluetooth.budsLink && Config.options.bluetooth.budsLink.enabled === false) {
+        if (!root.integrationEnabled || root._failures >= root._maxFailures) {
             return false;
         }
         return root._manualHoldRequested || root._diagnosticsActive
@@ -203,6 +209,7 @@ Singleton {
     onHasAudioCandidateChanged: {
         if (!hasAudioCandidate) {
             root._recoveryDone = false;
+            root._failures = 0;
             // A fresh audio device deserves a fresh probe next time one connects.
             root._candidateUnsupported = false;
         }
@@ -313,8 +320,11 @@ Singleton {
                     root._lastErrorCode = "bridgeFailed";
                     root._lastError = `BudsLink bridge exited with code ${exitCode}`;
                     root._statusKnown = true;
+                    // 126 and 127: the command cannot be run at all, so retrying is no use
+                    root._failures += exitCode === 126 || exitCode === 127 ? root._maxFailures : 1;
                 }
-                bridgeRestartTimer.restart();
+                if (root.shouldBridgeRun)
+                    bridgeRestartTimer.restart();
             }
         }
     }
@@ -396,6 +406,8 @@ Singleton {
                 root._serviceVersion = event.version || "";
                 root._serviceHeld = Boolean(event.held);
                 root._statusKnown = true;
+                if (root._serviceAvailable)
+                    root._failures = 0;
                 if (root._recovering && root._serviceAvailable && root._serviceHeld) {
                     recoveryTimeoutTimer.stop();
                     root._recovering = false;

@@ -4262,7 +4262,7 @@ Singleton {
                     // niche integration. With this off, the bridge process never
                     // spawns (see BudsLinkService.shouldBridgeRun) and every
                     // surface falls back to the generic BlueZ controls.
-                    property bool enabled: true
+                    property bool enabled: false
                     property bool preferBudsLink: true
                     property bool showIntegrationNotices: true
                     property bool showBatteryBreakdown: true
