@@ -11,7 +11,8 @@ The request is JSON on stdin: {"kind": "movie"|"series", "imdb": "tt…", "seaso
 "episode": 1, "quality": "best"|"1080"|"720"|"480"|"lowest", "skip": ["chicago"], "remote_only": false,
 "cache_dir": "…", "deadline": 90}. Mirrors are asked one at a time, the ones that worked last
 first, and every link's real resolution is read from the stream itself (the site only says
-"Auto"). The search stops at the first link with the wanted quality; without one it looks at a
+"Auto"). A link whose address names a quality (index-s480p…) is tried nearest to the wanted one
+first. The search stops at the first link with the wanted quality; without one it looks at a
 few more working mirrors and answers with the closest. "skip" names links that would not play.
 "Slow down" (HTTP 429) from the site stops the search. Mediator tries the next add-on or
 torrents when this one fails, and kills it after the deadline.
@@ -23,7 +24,8 @@ in the cache. "remote_only" asks for links another machine can open, which leave
 "original" asks for the manifest itself and the ids of the two tracks, for a downloader.
 
 vidy.st is a web player in front of a sources API (api.wecollege.net/<city>/sources, mirrors of
-one backend). A rotating seed is fetched first; the answer is base64url(b"mvm1" ^ keystream +
+one backend). A rotating seed is fetched first and reused while the site says it lives; the
+answer is base64url(b"mvm1" ^ keystream +
 JSON), with the cipher taken from the site's own script. The API wants a TMDB id, which Cinemeta
 gives for an IMDb id.
 """
@@ -48,6 +50,7 @@ CITIES = ("miami", "boise", "nashville", "chicago", "vegas", "reno", "oakland", 
           "phoenix", "atlanta", "portland", "austin", "dallas", "munich", "berlin", "paris",
           "delhi", "cancun")
 UA = "Mozilla/5.0 (X11; Linux x86_64; rv:134.0) Gecko/20100101 Firefox/134.0"
+LANGUAGE = "en-US,en;q=0.5"  # the sources API answers 403 without one, as a browser always sends it
 TIMEOUT = 8.0
 MAX_BYTES = 4 * 1024 * 1024
 FFPROBE = os.environ.get("MEDIATOR_FFPROBE") or "ffprobe"
@@ -145,7 +148,8 @@ def get(url, headers, budget, cap=MAX_BYTES):
     left = budget.left()
     if left < 1:
         raise Failed("ran out of time", fatal=True)
-    request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", **headers})
+    request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*",
+                                                   "Accept-Language": LANGUAGE, **headers})
     try:
         with urllib.request.urlopen(request, timeout=min(TIMEOUT, left)) as answer:
             return answer.read(cap)
@@ -216,12 +220,33 @@ def title_info(kind, imdb, cache_dir, budget):
     return info
 
 
-def ask(city, params, media_id, headers, budget):
-    """The sources one mirror lists."""
-    seed = get_json(f"{API}/seed?mediaId={media_id}", headers, budget, "the seed endpoint")
-    seed = seed.get("seed") if isinstance(seed, dict) else None
+_SEEDS = {}  # media id -> (seed, monotonic expiry), as the site itself keeps them
+
+
+def seed_for(headers, media_id, budget):
+    """The seed every mirror's answer is encrypted with, reused while the site says it lives."""
+    cached = _SEEDS.get(media_id)
+    if cached and cached[1] > time.monotonic():
+        return cached[0]
+    answer = get_json(f"{API}/seed?mediaId={media_id}", headers, budget, "the seed endpoint")
+    seed = answer.get("seed") if isinstance(answer, dict) else None
     if not isinstance(seed, str):
         raise Failed("the seed endpoint gave no seed")
+    ttl = answer.get("ttlMs") if isinstance(answer, dict) else None
+    ttl = float(ttl) / 1000 if isinstance(ttl, (int, float)) and ttl > 0 else 30.0
+    _SEEDS[media_id] = (seed, time.monotonic() + max(ttl - 2.0, 1.0))
+    return seed
+
+
+def ask(city, params, media_id, headers, budget):
+    """The sources one mirror lists."""
+    try:
+        seed = seed_for(headers, media_id, budget)
+    except Failed as e:
+        # one address for every mirror: a refusal here is a refusal for all of them
+        if str(e).startswith(("HTTP 401", "HTTP 403")):
+            e.fatal = True
+        raise
     query = urllib.parse.urlencode(dict(params, seed=seed), quote_via=urllib.parse.quote)
     body = get(f"{API}/{city}/sources?{query}", headers, budget)
     answer = decrypt(body.decode("utf-8", "replace"), seed, media_id)
@@ -492,6 +517,21 @@ class Want:
         return (1, height, 0) if self.best else (1, -abs(height - self.height), height)
 
 
+def named_height(source):
+    """The height a link's file name says, as in index-s480p-v1-a1.m3u8; 0 when it says none."""
+    name = str(source.get("url") or "").rsplit("/", 1)[-1] if isinstance(source, dict) else ""
+    found = re.search(r"-s(\d+)p", name)
+    return int(found[1]) if found else 0
+
+
+def nearest_first(sources, want):
+    """The links whose name matches the asked quality first: the probe still has the last word."""
+    def distance(source):
+        height = named_height(source)
+        return abs(height - want.height) if height else 10 ** 6
+    return sorted(sources, key=distance)
+
+
 def save_edl(cache_dir, url, height, body):
     folder = os.path.join(cache_dir, "vidy", "dash")
     path = os.path.join(folder, f"{hashlib.sha1(url.encode()).hexdigest()[:16]}-{height}.edl")
@@ -612,6 +652,8 @@ def resolve(request):
             sources = ask(city, params, media_id, headers, budget)
             if not sources:
                 problems.append("nothing listed")
+            if not want.best:
+                sources = nearest_first(sources, want)
             for index, source in enumerate(sources, 1):
                 name = city if index == 1 else f"{city}#{index}"
                 url = str(source.get("url") or "") if isinstance(source, dict) else ""

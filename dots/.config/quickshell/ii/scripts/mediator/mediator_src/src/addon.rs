@@ -37,7 +37,7 @@ pub fn streams(reply: &Value) -> Vec<Source> {
 }
 
 /// Does the address still serve a playlist? Asked once: the next link is the retry.
-pub fn playlist_ok(source: &Source) -> bool {
+pub fn playlist_ok(source: &Source) -> Result<(), String> {
     let mut request = crate::http::Request::get(&source.url).agent(source.user_agent()).timeout(PLAYLIST_TIME).once();
     if !source.referer.is_empty() {
         request = request.header("Referer", &source.referer);
@@ -46,12 +46,37 @@ pub fn playlist_ok(source: &Source) -> bool {
     if let Some(o) = &origin {
         request = request.header("Origin", o);
     }
-    request.text().map(|t| t.trim_start_matches('\u{feff}').starts_with("#EXTM3U")).unwrap_or(false)
+    match request.text() {
+        Ok(t) if t.trim_start_matches('\u{feff}').starts_with("#EXTM3U") => Ok(()),
+        Ok(_) => Err("answered with something other than a playlist".into()),
+        Err(e) => Err(e.describe()),
+    }
 }
 
 /// The first stream that passes the check. Only playlists can be checked cheaply.
-pub fn first_live(streams: Vec<Source>) -> Option<Source> {
-    streams.into_iter().take(CHECKED).find(|s| if s.edl { Path::new(&s.url).is_file() } else { !s.hls || playlist_ok(s) })
+/// The error names each link that was looked at, and why it did not play.
+pub fn first_live(streams: Vec<Source>) -> Result<Source, String> {
+    let mut problems = Vec::new();
+    for s in streams.into_iter().take(CHECKED) {
+        if s.edl {
+            if Path::new(&s.url).is_file() {
+                return Ok(s);
+            }
+            problems.push("the saved list is gone".to_string());
+        } else if !s.hls {
+            return Ok(s);
+        } else {
+            match playlist_ok(&s) {
+                Ok(()) => return Ok(s),
+                Err(e) => problems.push(format!("{}: {e}", crate::http::host_key(&s.url))),
+            }
+        }
+    }
+    if problems.is_empty() {
+        Err("it listed no playable link".into())
+    } else {
+        Err(problems.join("; "))
+    }
 }
 
 #[derive(Debug, Clone)]

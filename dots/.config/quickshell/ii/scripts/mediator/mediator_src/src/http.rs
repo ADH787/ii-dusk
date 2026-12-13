@@ -56,7 +56,7 @@ static BLOCKED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 const RATE_RETRIES: usize = 3;
 const RATE_WAIT_MAX: f64 = 30.0;
 
-fn host_key(url: &str) -> String {
+pub(crate) fn host_key(url: &str) -> String {
     url.split("//").nth(1).unwrap_or(url).split('/').next().unwrap_or("").to_lowercase()
 }
 

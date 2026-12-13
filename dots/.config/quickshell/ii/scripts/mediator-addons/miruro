@@ -3,7 +3,7 @@
 
 Miruro fronts AniList data: one watch page per season carries the episode list and, for
 the requested episode, every server's HLS master (1080p, sub and dub audio tracks) and
-subtitle files. It is a scraper: when the domain rotates (miruro.cx died in Nov 2026,
+subtitle files. The masters are fetched a batch at a time, so a slow server holds up nothing. It is a scraper: when the domain rotates (miruro.cx died in Nov 2026,
 miruro.tv is next) fix MEDIATOR_MIRURO_URL or this script. To keep your own copy, put it
 at ~/.config/mediator/addons/miruro, which wins over this one.
 
@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 BASE = "https://miruro.tv"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -392,28 +393,31 @@ def resolve(request):
     # the server used last is tried first: the same host most likely still has the episode
     candidates = servers(page, kinds)
     candidates.sort(key=lambda s: s["server"] != last)
+    candidates = [s for s in candidates if s["server"] not in skip]
     streams = []
-    for server in candidates:
-        if len(streams) >= MAX_SERVERS or budget.left() < 2:
-            break
-        if server["server"] in skip:
-            continue
-        text = fetch_master(server, budget)
-        if not text:
-            continue
-        vs = variants(server["url"], text)
-        if not vs:
-            continue
-        picked = choose(vs, quality)
-        tallest = max((v["height"] for v in vs if v["height"]), default=0)
-        if picked is None:
-            stream = {"url": server["url"], "quality": f"{tallest}p" if tallest else "auto",
-                      "height": tallest, "bandwidth": max((v["bandwidth"] for v in vs), default=0)}
-        else:
-            stream = {"url": picked["url"], "quality": f"{picked['height']}p",
-                      "height": picked["height"], "bandwidth": picked["bandwidth"]}
-        streams.append({**stream, "referer": server["referer"], "origin": server["origin"],
-                        "subtitles": server["subtitles"], "server": server["server"], "hls": True})
+    # masters live on different hosts, so a batch is fetched at once: a slow server no longer
+    # holds up the others. Another batch follows only when some of this one did not answer.
+    while candidates and len(streams) < MAX_SERVERS and budget.left() >= 2:
+        room = MAX_SERVERS - len(streams)
+        batch, candidates = candidates[:room], candidates[room:]
+        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+            texts = list(pool.map(lambda s: fetch_master(s, budget), batch))
+        for server, text in zip(batch, texts):
+            if not text:
+                continue
+            vs = variants(server["url"], text)
+            if not vs:
+                continue
+            picked = choose(vs, quality)
+            tallest = max((v["height"] for v in vs if v["height"]), default=0)
+            if picked is None:
+                stream = {"url": server["url"], "quality": f"{tallest}p" if tallest else "auto",
+                          "height": tallest, "bandwidth": max((v["bandwidth"] for v in vs), default=0)}
+            else:
+                stream = {"url": picked["url"], "quality": f"{picked['height']}p",
+                          "height": picked["height"], "bandwidth": picked["bandwidth"]}
+            streams.append({**stream, "referer": server["referer"], "origin": server["origin"],
+                            "subtitles": server["subtitles"], "server": server["server"], "hls": True})
     if not streams:
         raise Failed(f"no playable {'dub' if dub else 'subbed'} server answered for episode {episode}")
     reply = {"streams": streams}

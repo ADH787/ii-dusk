@@ -176,7 +176,8 @@ pub fn resolve(show_id: &str, episode_id: &str, dub: bool, quality: &str, skip: 
     if wanted.is_empty() {
         return Err(fail(format!("{}: no other server has this episode", a.name)));
     }
-    let source = addon::first_live(wanted).ok_or_else(|| fail(format!("{}: every link failed its playlist check", a.name)))?;
+    let source = addon::first_live(wanted)
+        .map_err(|e| fail(format!("{}: every link failed its playlist check ({e})", a.name)))?;
     if !source.server.is_empty() {
         let _ = fileio::update_json(&servers_path(), |d| {
             d.insert(show_id.to_string(), json!(source.server));

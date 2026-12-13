@@ -172,8 +172,21 @@ class Vidy(unittest.TestCase):
         self.assertIn("429", reply["error"])
         self.assertEqual(len([p for p in Site.asked if not p.startswith("/meta/")]), 1)
 
+    def test_a_refused_seed_stops_at_once(self):
+        Site.status = 403
+        code, reply = self.resolve()
+        self.assertEqual(code, 1)
+        self.assertIn("HTTP 403", reply["error"])
+        self.assertEqual(len([p for p in Site.asked if not p.startswith("/meta/")]), 1)
+
     def mirrors_asked(self):
         return [p.split("/")[1] for p in Site.asked if "/sources?" in p]
+
+    def test_the_seed_is_asked_for_once(self):
+        self.only(miami="junk", boise="p1080")
+        code, reply = self.resolve()
+        self.assertEqual(code, 0, reply)
+        self.assertEqual(len([p for p in Site.asked if p.startswith("/seed")]), 1)
 
     def test_a_failing_backend_is_tried_on_every_mirror(self):
         Site.status = 500
@@ -238,6 +251,18 @@ class Vidy(unittest.TestCase):
         stream = self.resolve(quality="720")[1]["streams"][0]
         self.assertEqual((stream["server"], stream["height"], stream["quality"]), ("nashville", 720, "720p"))
         self.assertEqual(self.mirrors_asked()[-1], "nashville")
+
+    def test_links_that_name_the_asked_quality_are_tried_first(self):
+        video = module("vidy")
+        links = [{"url": "https://h/v/index-s1080p-v1-a1.m3u8"}, {"url": "https://h/v/master.m3u8"},
+                 {"url": "https://h/v/index-s480p-v1-a1.m3u8"}, {"url": "https://h/v/index-s720p-v1-a1.m3u8"}]
+        self.assertEqual([video.named_height(s) for s in links], [1080, 0, 480, 720])
+        self.assertEqual([video.named_height(s) for s in video.nearest_first(links, video.Want("480"))],
+                         [480, 720, 1080, 0])
+        self.assertEqual([video.named_height(s) for s in video.nearest_first(links, video.Want("720"))],
+                         [720, 480, 1080, 0])
+        self.assertEqual([video.named_height(s) for s in video.nearest_first(links, video.Want("lowest"))],
+                         [480, 720, 1080, 0])
 
     def test_otherwise_takes_the_closest_of_a_few(self):
         self.only(miami="p360", boise="p720", nashville="p480", reno="p1080")

@@ -466,7 +466,8 @@ fn probe(a: &addon::Addon, kind: &str) -> Result<String, String> {
     } else {
         addon::call(a, "resolve", json!({"kind": "movie", "imdb": PROBE_MOVIE, "season": 0, "episode": 0}), addon::DIRECT_TIME)?
     };
-    let source = addon::first_live(addon::streams(&reply)).ok_or("no link passed its playlist check")?;
+    let source = addon::first_live(addon::streams(&reply))
+        .map_err(|e| format!("no link passed its playlist check ({e})"))?;
     Ok(source.quality)
 }
 

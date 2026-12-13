@@ -557,7 +557,7 @@ fn script_stream(show_id: &str, episode_id: &str, wanted: Direct) -> Result<Valu
             if !check {
                 return Ok(streams.swap_remove(0));
             }
-            addon::first_live(streams).ok_or_else(|| "every link failed its playlist check".to_string())
+            addon::first_live(streams).map_err(|e| format!("every link failed its playlist check ({e})"))
         });
         match found {
             Ok(source) => {
@@ -609,8 +609,12 @@ fn finish(show_id: &str, episode_id: &str, eps: Result<Vec<Value>, StreamError>,
 fn direct_candidate(streams: &Value, wanted: Direct) -> Result<Value, StreamError> {
     let streams = streams.as_array().into_iter().flatten().filter_map(crate::source::Source::from_json)
         .filter(|s| !wanted.skip.iter().any(|skip| skip == &s.server || skip == &s.url)).collect::<Vec<_>>();
-    let source = if wanted.check { addon::first_live(streams) } else { streams.into_iter().next() };
-    source.map(|s| s.to_json()).ok_or_else(|| err("the direct add-on returned no playable streams for this episode"))
+    if wanted.check {
+        addon::first_live(streams).map(|s| s.to_json()).map_err(err)
+    } else {
+        streams.into_iter().next().map(|s| s.to_json())
+            .ok_or_else(|| err("the direct add-on returned no playable streams for this episode"))
+    }
 }
 
 fn direct_stremio(ep: &Endpoints, show_id: &str, episode_id: &str, wanted: Direct) -> Result<Value, StreamError> {
