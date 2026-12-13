@@ -132,6 +132,16 @@ pub fn in_progress(ctx: &Ctx, limit: usize) -> Vec<Candidate> {
         let Some(next) = describe_stream(&state) else { continue };
         found.push(Candidate { updated: state["updated_at"].as_f64().unwrap_or(0.0), name: text(&state, "title"), next, what: Pending::Stream(state) });
     }
+    // a show both in the library and streamed is one entry. Playing it records both, a moment
+    // apart, and the streamed one names the episode that comes next
+    let streamed: std::collections::HashMap<String, f64> = found.iter().filter_map(|c| match &c.what {
+        Pending::Stream(s) => Some((text(s, "show_id"), c.updated)),
+        _ => None,
+    }).collect();
+    found.retain(|c| match &c.what {
+        Pending::Local(t) => !crate::series::imdb_of(t).and_then(|i| streamed.get(&crate::series::show_id(&i))).is_some_and(|at| *at >= c.updated - 60.0),
+        _ => true,
+    });
     found.sort_by(|a, b| b.updated.partial_cmp(&a.updated).unwrap_or(std::cmp::Ordering::Equal));
     found.truncate(limit);
     found
@@ -370,6 +380,12 @@ fn play_local(ctx: &mut Ctx, t: Title, a: PlayArgs) -> Res {
         return Ok(0);
     }
     eprintln!("{}: {what}", t.display());
+    // only an episode that was named decides; otherwise the series knows what comes next,
+    // also beyond the last file on disk
+    let named = (a.episode.is_some() || a.rewatch).then(|| queue.first().map(|e| e.path.clone())).flatten();
+    if let Some(r) = library::route(ctx, &t, named.as_deref()) {
+        return library::launch_routed(ctx, r, a.detach);
+    }
     library::launch(ctx, &t, &queue, position, a.detach)
 }
 

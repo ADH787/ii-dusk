@@ -138,6 +138,27 @@ fn entry_properties(label: &str, source: &Source) -> Value {
 /// An mpv entry only has a name before it plays if it came from a playlist file, and such a
 /// file cannot carry settings. This script hands them over as the entry opens.
 pub(crate) const ENTRY_SCRIPT: &str = r#"mp.set_property_native("user-data/mediator-entry-script", true)
+-- the Jellyfin server, and the private file holding the header that signs in to it
+local jellyfin = { server = "", auth = "" }
+require("mp.options").read_options(jellyfin, "mediator_entries")
+mp.add_hook("on_load", 60, function()
+    local url = mp.get_property("stream-open-filename")
+    local prefix = jellyfin.server .. "/Videos/"
+    if jellyfin.server == "" or url:sub(1, #prefix) ~= prefix then
+        return
+    end
+    local file = io.open(jellyfin.auth)
+    if not file then
+        return
+    end
+    local token = file:read("*a"):match('X%-Emby%-Token: ([^"\n]+)')
+    file:close()
+    if token then
+        -- for this entry only: the header must never reach another host
+        mp.set_property_native("file-local-options/http-header-fields", { "X-Emby-Token: " .. token })
+        mp.set_property_native("file-local-options/referrer", "")
+    end
+end)
 mp.add_hook("on_load", 50, function()
     local entries = mp.get_property_native("user-data/mediator-entries")
     local settings = entries and entries[mp.get_property("stream-open-filename")]

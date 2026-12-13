@@ -232,6 +232,9 @@ impl StreamCache {
     }
 
     pub(crate) fn wrap(&self, episode: &str, mut source: Source) -> Source {
+        if source.private {
+            return source;
+        }
         let stream = Stream {
             episode: hash(&[episode]),
             referer: source.referer.clone(),

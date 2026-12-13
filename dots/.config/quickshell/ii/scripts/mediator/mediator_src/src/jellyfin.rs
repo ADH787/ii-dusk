@@ -122,7 +122,7 @@ fn present(v: &Value) -> bool {
 
 fn about(item: &Value) -> Value {
     let mut m = Map::new();
-    for k in ["CommunityRating", "Genres", "Overview", "OfficialRating", "ProductionYear"] {
+    for k in ["CommunityRating", "Genres", "Overview", "OfficialRating", "ProductionYear", "ProviderIds"] {
         if present(&item[k]) {
             m.insert(k.into(), item[k].clone());
         }
@@ -145,7 +145,7 @@ pub fn trim(item: &Value) -> Value {
         "ParentIndexNumber": item["ParentIndexNumber"], "IndexNumber": item["IndexNumber"], "IndexNumberEnd": item["IndexNumberEnd"],
         "ProductionYear": item["ProductionYear"], "Size": num(&src["Size"]), "RunTimeTicks": num(&item["RunTimeTicks"]),
         "CommunityRating": item["CommunityRating"], "Genres": item["Genres"], "Overview": item["Overview"],
-        "OfficialRating": item["OfficialRating"], "UserData": Value::Object(u),
+        "OfficialRating": item["OfficialRating"], "ProviderIds": item["ProviderIds"], "UserData": Value::Object(u),
     })
 }
 
@@ -382,7 +382,7 @@ impl Jellyfin {
             let (series, items) = if kind == "movies" {
                 (vec![], self.items(&[("ParentId", pid), ("IncludeItemTypes", "Movie".into()), ("Fields", format!("MediaSources,{ABOUT}"))])?)
             } else {
-                (self.items(&[("ParentId", pid.clone()), ("IncludeItemTypes", "Series".into()), ("Fields", ABOUT.into())])?,
+                (self.items(&[("ParentId", pid.clone()), ("IncludeItemTypes", "Series".into()), ("Fields", format!("{ABOUT},ProviderIds"))])?,
                  self.items(&[("ParentId", pid), ("IncludeItemTypes", "Episode".into()), ("Fields", "MediaSources".into())])?)
             };
             Ok(json!({"v": 2, "fetched": (self.now)(), "url": self.cfg.url, "user": self.user_id()?,

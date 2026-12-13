@@ -2079,23 +2079,53 @@ Singleton {
 
     /// Resume where you left off, or play the next episode. Leaves mpv running on its own.
     function continueTitle(id: string): void {
-        if (playbackProc.running)
-            return;
-        root.playbackBusy = true;
-        root.playbackMessage = "Starting playback…";
-        root.playbackError = "";
-        playbackProc.command = root._localCommand("continue", [id, "--rewatch"]);
-        playbackProc.running = true;
+        root._playLibrary(id, "", root._localCommand("continue", [id, "--rewatch"]));
     }
 
     function playPath(id: string, path: string): void {
-        if (playbackProc.running)
+        root._playLibrary(id, path, root._localCommand("play", [id, "--path", path, "--resume"]));
+    }
+
+    /// A show plays as one series (the file, else Jellyfin, else a direct stream) on a worker the
+    /// shell starts itself, so the episode changes inside the player. Everything else, movies and
+    /// anime included, `fallback` plays from its files.
+    function _playLibrary(id: string, path: string, fallback: var): void {
+        if (playbackProc.running || seriesProc.running)
             return;
         root.playbackBusy = true;
         root.playbackMessage = "Starting playback…";
         root.playbackError = "";
-        playbackProc.command = root._localCommand("play", [id, "--path", path, "--resume"]);
-        playbackProc.running = true;
+        // a room is made of the files its members hold: keep to them
+        if (root.watchTogether) {
+            playbackProc.command = fallback;
+            playbackProc.running = true;
+            return;
+        }
+        seriesProc.fallback = fallback;
+        seriesProc.command = ["timeout", "15s", root.binary, "series", id, "--json"].concat(path !== "" ? ["--path", path] : []);
+        seriesProc.running = true;
+    }
+
+    Process {
+        id: seriesProc
+        property var fallback: []
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let target = null;
+                try {
+                    target = JSON.parse(text);
+                } catch (e) {}
+                if (!target?.ok) {
+                    playbackProc.command = seriesProc.fallback;
+                    playbackProc.running = true;
+                    return;
+                }
+                root.playbackBusy = false;
+                root.playbackMessage = "";
+                root.playProviderEpisode(String(target.show_id), String(target.episode_id),
+                    String(target.title ?? ""), false, "", String(target.poster ?? ""), true);
+            }
+        }
     }
 
     /// Mark one episode watched or unwatched, then reload what the detail view shows.
@@ -2921,7 +2951,8 @@ Singleton {
      * If the shell reloads, the provider worker (and its IPC loop) can die while mpv
      * survives. MPRIS still knows the position, so persist it here instead of adding
      * another tracker. Normal playback keeps writing through the worker; this only
-     * covers the adopted-player case.
+     * covers the adopted-player case. A player reading a library file is not one: its
+     * position belongs to that file, not to the episode streamed last.
      */
     Process {
         id: nativeCheckpointProc
@@ -2933,8 +2964,8 @@ Singleton {
         id: nativeCheckpointTimer
         interval: 10000
         repeat: true
-        running: root.nativeActive && !root.nativeWorkerActive && root.nativeHasState
-            && !root.streamResolving && root.nativeDuration > 0
+        running: root.nativeActive && !root.nativeWorkerActive && root.localSession === null
+            && root.nativeHasState && !root.streamResolving && root.nativeDuration > 0
         onTriggered: {
             if (nativeCheckpointProc.running)
                 return;

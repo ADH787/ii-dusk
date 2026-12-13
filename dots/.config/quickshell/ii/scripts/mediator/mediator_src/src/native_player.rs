@@ -235,6 +235,12 @@ pub struct Play<'a> {
     pub leave: Option<&'a dyn Fn()>,
     /// Give up when the first stream shows nothing for this long.
     pub start_timeout: Option<Duration>,
+    /// Where to start an episode, when the caller knows better than the saved stream state
+    pub resume: Option<&'a (dyn Fn(&str) -> Option<f64> + Sync)>,
+    /// Told the saved state of an episode each time it is written
+    pub on_progress: Option<Box<dyn FnMut(&str, &Value) + 'a>>,
+    /// The Jellyfin server entries may come from: the player signs in to it, and to nothing else
+    pub server: Option<crate::config::Jellyfin>,
 }
 
 impl Default for Play<'_> {
@@ -242,7 +248,8 @@ impl Default for Play<'_> {
         Play { title: String::new(), poster: String::new(), dub: false, quality: "best".into(), start: None, dry_run: false, terminal: None,
             on_resolved: None, on_ready_pid: None, finish_ratio: 0.9, finish_tail: 120.0, anilist_id: 0, season: 0, total: 0, on_watched: None,
             direct: None, speed: 1.0, syncplay: None, queue: vec![], order: vec![], queue_window: 2, resolve_next: None,
-            resolve_goto: None, requality: None, report: None, leave: None, start_timeout: None }
+            resolve_goto: None, requality: None, report: None, leave: None, start_timeout: None,
+            resume: None, on_progress: None, server: None }
     }
 }
 
@@ -270,7 +277,8 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
     };
     let saved = np::load_episode(title_id, episode_id);
     let same = saved["show_id"] == title_id && saved["episode_id"] == episode_id;
-    let mut start = match o.start {
+    let resume = o.resume;
+    let mut start = match o.start.or_else(|| resume.and_then(|at| at(episode_id))) {
         Some(s) => s,
         None if same && !np::truthy_pub(saved.get("watched")) => np::finite(saved.get("position"), 0.0),
         None => 0.0,
@@ -292,7 +300,7 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
             if was_cached {
                 source
             } else {
-                if !cache_quality.is_empty() && !source.is_file() {
+                if !cache_quality.is_empty() && !source.is_file() && !source.private {
                     cache.remember_resume(episode_id, cache_quality, o.dub, &source);
                 }
                 cache.wrap(episode_id, source)
@@ -326,12 +334,24 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
         }
     }
     flags.extend(player::script_flags());
+    flags.extend(player::network_cache());
     if o.syncplay.is_none() && o.resolve_next.is_some() && !o.dry_run {
         if let Ok(path) = entry_script() {
             flags.push(format!("--script={path}"));
+            // the token goes in a private file the script reads, never on the command line
+            if let Some(server) = &o.server {
+                if let Ok(auth) = crate::jellyfin::write_mpv_auth(&server.token) {
+                    let auth = auth.to_string_lossy().into_owned();
+                    flags.push(format!("--script-opts-append=mediator_entries-server={}", server.url.trim_end_matches('/')));
+                    flags.push(format!("--script-opts-append=mediator_entries-auth={auth}"));
+                    ENTRY_FILES.lock().unwrap().push(auth);
+                    // mpv opens a prefetched entry with the settings of the one playing: the
+                    // server would be asked unsigned, and the next host would get the token
+                    flags.push("--prefetch-playlist=no".into());
+                }
+            }
         }
     }
-    flags.extend(player::network_cache());
     if !source.subtitles.is_empty() {
         flags.push(format!("--sub-file={}", source.subtitles));
     }
@@ -419,6 +439,7 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
     let mut pushed: HashSet<String> = HashSet::new();
     let (finish_ratio, finish_tail) = (o.finish_ratio, o.finish_tail);
     let mut on_watched = o.on_watched.take();
+    let mut on_progress = o.on_progress.take();
     let mut on_resolved = o.on_resolved.take();
     let mut on_ready_pid = o.on_ready_pid.take();
     let poster = o.poster.clone();
@@ -472,7 +493,7 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
                 cache.keep_near(eid, &order);
             }
             np::finish_session(title_id, &previous, &sock);
-            let resume = resume_point(&np::load_episode(title_id, eid), title_id, eid);
+            let resume = resume.and_then(|at| at(eid)).unwrap_or_else(|| resume_point(&np::load_episode(title_id, eid), title_id, eid));
             np::begin(title_id, eid, np::Begin {
                 title: name.clone(), poster: poster.clone(), episodes: Some(episodes.clone()),
                 episode_number: ep["number"].as_str().unwrap_or("").into(), episode_title: ep["title"].as_str().unwrap_or("").into(),
@@ -650,6 +671,9 @@ pub(crate) fn play_with_cache(title_id: &str, episode_id: &str, mut o: Play,
                 }
             }
             let state = np::checkpoint(title_id, &ep_id, r.position, r.duration, r.eof, finish_ratio, finish_tail);
+            if let Some(told) = on_progress.as_mut().filter(|_| state["episode_id"] == ep_id.as_str()) {
+                told(&ep_id, &state);
+            }
             if state["watched"] == true && pushed.insert(ep_id) {
                 if let Some(cb) = on_watched.as_mut() {
                     cb(&state); // syncing must never take playback down

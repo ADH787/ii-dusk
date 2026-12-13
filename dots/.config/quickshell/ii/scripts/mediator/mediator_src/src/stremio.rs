@@ -69,7 +69,7 @@ pub fn episode_cache_path(imdb: &str) -> PathBuf {
     crate::config::cache_dir().join("cinemeta").join(format!("{key}.json"))
 }
 
-fn cached_episodes(imdb: &str, max_age: Option<f64>) -> Option<Vec<Value>> {
+pub fn cached_episodes(imdb: &str, max_age: Option<f64>) -> Option<Vec<Value>> {
     let path = episode_cache_path(imdb);
     if let Some(max) = max_age {
         let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()?.as_secs_f64();

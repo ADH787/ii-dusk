@@ -11,6 +11,7 @@ use crate::selection::{pick, py_str, slice_order};
 use crate::session::play_queue;
 use crate::state::Progress;
 use crate::ui::{default_play, title_summary, watched_count, Browser};
+use crate::{native_progress as np, posters, series};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, IsTerminal, Write};
@@ -24,6 +25,7 @@ pub fn run(cmd: Cmd, ctx: &mut Ctx) -> Res {
         Cmd::List { k, f } => list(ctx, k.kind, f.json, f.tsv),
         Cmd::Show { query, all, f } => show(ctx, &query, all, f.json, f.tsv),
         Cmd::Continue { query, dry_run, rewatch, detach, json } => cont(ctx, &query, dry_run, rewatch, detach, json),
+        Cmd::Series { query, path, json: _ } => series_target(ctx, &query, path),
         Cmd::Playlist { query, span, specials, output } => playlist(ctx, &query, span, specials, output),
         Cmd::Watched { query, span } => mark(ctx, &query, span, true),
         Cmd::Unwatched { query, span } => mark(ctx, &query, span, false),
@@ -378,31 +380,132 @@ fn history(ctx: &mut Ctx, n: i64, clear: bool, yes: bool, forget: Option<String>
 
 // ---- playback ----
 
+/// Forks away from the terminal. False in the process that was typed at, which is done.
+fn detached(ctx: &mut Ctx) -> Result<bool, CliError> {
+    ctx.close_state(); // a SQLite connection must not cross fork()
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(CliError("could not detach".into()));
+    }
+    if pid != 0 {
+        return Ok(false);
+    }
+    unsafe {
+        libc::setsid();
+        let dn = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+        libc::dup2(dn, 0);
+        libc::dup2(dn, 1);
+    }
+    let dir = crate::config::state_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(log) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("mediator.log")) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::dup2(log.as_raw_fd(), 2) }; // a detached run has no terminal; errors go to the log
+    }
+    Ok(true)
+}
+
+/// A library or server show played as one series: each episode from disk, else Jellyfin, else
+/// a direct stream, so it does not stop where the files do.
+pub(super) struct Routed {
+    pub show_id: String,
+    pub episode_id: String,
+    pub title: String,
+    pub poster: String,
+    /// where that episode will come from
+    pub from: &'static str,
+}
+
+/// `None` keeps the plain file player: movies, anime, specials, shows nothing was looked up
+/// about, Syncplay rooms, and a show watched to its end (the files say what happens then).
+/// `path` asks for that file's episode instead of the next one.
+pub(super) fn route(ctx: &mut Ctx, t: &Title, path: Option<&str>) -> Option<Routed> {
+    if ctx.cfg.player == "syncplay" {
+        return None;
+    }
+    let imdb = series::imdb_of(t)?;
+    let show_id = series::show_id(&imdb);
+    let asked = match path {
+        Some(path) => Some(series::number_in(t.entries.iter().find(|e| e.path == path)?)?),
+        None => {
+            let plan = plan_for(t, &ctx.state().for_title(&t.id).unwrap_or_default());
+            if plan.reason == "resume" && plan.entry.as_ref().is_some_and(|e| series::number_in(e).is_none()) {
+                return None; // a half-watched special
+            }
+            None
+        }
+    };
+    let cfg = ctx.cfg.clone();
+    let fresh = cfg.clone();
+    series::within(2.5, move || series::refresh(&fresh, crate::state::State::open(&crate::state::default_path()).ok().as_ref()));
+    let show = series::Series::find(&cfg, &show_id, &t.name)?;
+    let list = show.episodes(series::online_list(&show_id, ""));
+    let listed = |at| list.iter().filter_map(|e| e["id"].as_str()).find(|id| series::number_of(id) == Some(at)).map(String::from);
+    let episode_id = match asked {
+        Some(at) => listed(at)?,
+        None => show.next_up(ctx.state(), &list)?,
+    };
+    let at = series::number_of(&episode_id)?;
+    let from = if show.local_file(at).is_some() {
+        "disk"
+    } else if show.remote().is_some_and(|r| r.entries.iter().any(|e| series::number_in(e) == Some(at))) {
+        "Jellyfin"
+    } else {
+        "online"
+    };
+    let saved = np::recent_shows(500).into_iter().find(|s| s["show_id"] == show_id.as_str()).unwrap_or(Value::Null);
+    let text = |k: &str| saved[k].as_str().filter(|v| !v.is_empty()).map(String::from);
+    Some(Routed {
+        title: text("title").unwrap_or_else(|| t.name.clone()),
+        poster: text("poster").or_else(|| posters::find(t).map(|p| p.to_string_lossy().into_owned())).unwrap_or_default(),
+        show_id,
+        episode_id,
+        from,
+    })
+}
+
+impl Routed {
+    fn describe(&self) -> String {
+        let (season, number) = series::number_of(&self.episode_id).unwrap_or_default();
+        format!("S{season:02}E{number:02} from {}", self.from)
+    }
+}
+
+pub(super) fn launch_routed(ctx: &mut Ctx, r: Routed, detach: bool) -> Res {
+    eprintln!("{}: {}", r.title, r.describe());
+    if detach && !detached(ctx)? {
+        return Ok(0);
+    }
+    let result = super::online::stream_play(ctx, r.show_id, r.episode_id, r.title, r.poster, false, String::new(), None, None, None, None, false, false, false, false, false);
+    if detach {
+        if !matches!(result, Ok(0)) {
+            notify("playback failed", false);
+        }
+        unsafe { libc::_exit(0) };
+    }
+    result
+}
+
+/// What the shell asks before it plays a show from the library: it starts the stream worker
+/// itself, so that it can change episode inside the running player.
+fn series_target(ctx: &mut Ctx, query: &str, path: Option<String>) -> Res {
+    let t = pick_title(ctx, query)?;
+    let reply = match route(ctx, &t, path.as_deref()) {
+        Some(r) => json!({"ok": true, "show_id": r.show_id, "episode_id": r.episode_id, "title": r.title, "poster": r.poster, "from": r.from}),
+        None => json!({"ok": false}),
+    };
+    println!("{reply}");
+    Ok(0)
+}
+
 pub(super) fn launch(ctx: &mut Ctx, t: &Title, queue: &[Entry], start: f64, detach: bool) -> Res {
     if queue.is_empty() {
         warn("mediator: nothing to play");
         return Ok(1);
     }
     if detach {
-        ctx.close_state(); // a SQLite connection must not cross fork()
-        let pid = unsafe { libc::fork() };
-        if pid < 0 {
-            return die("could not detach");
-        }
-        if pid != 0 {
+        if !detached(ctx)? {
             return Ok(0);
-        }
-        unsafe {
-            libc::setsid();
-            let dn = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
-            libc::dup2(dn, 0);
-            libc::dup2(dn, 1);
-        }
-        let dir = crate::config::state_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(log) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("mediator.log")) {
-            use std::os::fd::AsRawFd;
-            unsafe { libc::dup2(log.as_raw_fd(), 2) }; // a detached run has no terminal; errors go to the log
         }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play_queue(t, queue, start, ctx.state(), &ctx.cfg, Some(false), None)));
         match outcome {
@@ -421,6 +524,16 @@ pub(super) fn launch(ctx: &mut Ctx, t: &Title, queue: &[Entry], start: f64, deta
 fn cont(ctx: &mut Ctx, query: &str, dry_run: bool, rewatch: bool, detach: bool, json: bool) -> Res {
     let t = pick_title(ctx, query)?;
     let plan = plan_for(&t, &ctx.state().for_title(&t.id).unwrap_or_default());
+    if let Some(r) = route(ctx, &t, None) {
+        if dry_run && json {
+            println!("{}", json!({"id": t.id, "description": r.describe(), "show_id": r.show_id, "episode_id": r.episode_id, "from": r.from}));
+        } else if dry_run {
+            println!("{}", r.describe());
+        } else {
+            return launch_routed(ctx, r, detach);
+        }
+        return Ok(0);
+    }
     if dry_run {
         if json {
             let e = plan.entry.as_ref();
@@ -463,6 +576,12 @@ pub(super) fn play(ctx: &mut Ctx, query: &str, span: Span, one: bool, path: Opti
             if !p.watched && p.position >= 5.0 {
                 start = p.position;
             }
+        }
+    }
+    // asked for a single file or a closed span, only those are played
+    if !one && span.end.is_none() {
+        if let Some(r) = queue.first().and_then(|e| route(ctx, &t, Some(&e.path))) {
+            return launch_routed(ctx, r, detach);
         }
     }
     let from = if !queue.is_empty() && !queue[0].code().is_empty() { format!(", from {}", queue[0].label()) } else { String::new() };

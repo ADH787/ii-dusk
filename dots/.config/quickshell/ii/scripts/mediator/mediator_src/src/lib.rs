@@ -29,6 +29,7 @@ pub mod probe;
 pub mod resume;
 pub mod state;
 pub mod selection;
+pub mod series;
 pub mod session;
 pub mod source;
 pub mod stream;

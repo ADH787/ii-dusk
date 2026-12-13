@@ -241,6 +241,20 @@ fn run(cfg: &Config, ep: &Endpoints, provider_id: &str, episode_id: &str, o: &Op
         && !cfg.streaming.prefer_stremio && cfg.streaming.ask_before_torrent;
     let cache_quality = if is_stremio { wanted.lock().unwrap().clone() }
         else if o.quality.is_empty() { "best".into() } else { o.quality.clone() };
+    // what of this series is on disk or on the Jellyfin server
+    let series = Some(provider_id).filter(|_| kind == "series").and_then(|show| {
+        let title = Some(o.title.clone()).filter(|t| !t.is_empty())
+            .or_else(|| crate::native_progress::load_episode(show, episode_id)["title"].as_str().map(String::from)).unwrap_or_default();
+        crate::series::Series::find(cfg, show, &title)
+    });
+    if series.is_some() && !o.dry_run {
+        let cfg = cfg.clone();
+        std::thread::spawn(move || crate::series::refresh(&cfg, crate::state::State::open(&crate::state::default_path()).ok().as_ref()));
+    }
+
+    // the player only signs in to Jellyfin when the server has this show
+    let signed_in = cfg.player != "syncplay" && series.as_ref().is_some_and(|s| s.remote().is_some());
+
     // A downloaded episode is played from disk: at the start, queued behind another, or switched
     // to. In a Syncplay room only when playback.syncplay_downloads is on (members match files by
     // name, so a friend without the file cannot join), and not over a stream picked by hand.
@@ -257,17 +271,26 @@ fn run(cfg: &Config, ep: &Endpoints, provider_id: &str, episode_id: &str, o: &Op
         let find = |list: &[Value]| list.iter().find(|e| e["id"] == eid).cloned();
         // by job first: it needs no episode list, so nothing is fetched for what was not downloaded
         let number = find(&list).and_then(|e| e["number"].as_str().map(String::from)).unwrap_or_default();
-        let file = crate::download::local_file(cfg, provider_id, eid, &title, &number, o.dub)?;
+        // disk first, then the server; a Syncplay room cannot sign in to someone else's server
+        let source = match crate::download::local_file(cfg, provider_id, eid, &title, &number, o.dub) {
+            Some(file) => Source::new(file.to_string_lossy()),
+            None => series.as_ref().filter(|_| signed_in).and_then(|s| s.server_source(crate::series::number_of(eid)?))?,
+        };
         if find(&list).is_none() {
-            list = if is_stremio { stremio::episodes(ep, provider_id).ok()? } else { anime::episodes(provider_id).ok()? };
+            list = match &series {
+                // what is owned is enough to play it, when the online list cannot be had
+                Some(series) => series.episodes(crate::series::online_list(provider_id, eid)),
+                None if is_stremio => stremio::episodes(ep, provider_id).ok()?,
+                None => anime::episodes(provider_id).ok()?,
+            };
         }
         let episode = find(&list)?;
-        Some((list, episode, Source::new(file.to_string_lossy())))
+        Some((list, episode, source))
     };
     if try_cache && !o.allow_torrent {
         direct = downloaded(episode_id);
         if direct.is_some() {
-            progress(o, "Opening the download…");
+            progress(o, if direct.as_ref().is_some_and(|d| d.2.private) { "Opening from Jellyfin…" } else { "Opening the download…" });
         }
     }
     let mut cached = None;
@@ -321,6 +344,12 @@ fn run(cfg: &Config, ep: &Endpoints, provider_id: &str, episode_id: &str, o: &Op
         direct = Some((episodes, found.episode, found.source));
     }
     let o = &options;
+    // the list the player walks holds every episode, wherever it will come from
+    if let (Some(series), Some(found)) = (&series, direct.as_mut()) {
+        found.0 = series.episodes(std::mem::take(&mut found.0));
+    }
+    let open_state = || crate::state::State::open(&crate::state::default_path()).ok();
+    let resume = |eid: &str| series.as_ref()?.resume_at(&open_state()?, eid);
 
     let announced = std::cell::Cell::new(false);
     let started = std::cell::Cell::new(false); // any stream of this run showed something
@@ -419,12 +448,33 @@ fn run(cfg: &Config, ep: &Endpoints, provider_id: &str, episode_id: &str, o: &Op
             queue: queue_ids.clone(), order: order_ids.clone(), queue_window: QUEUE_WINDOW,
             resolve_next: Some(&resolve_next), resolve_goto: Some(&resolve_goto), report: Some(&report),
             requality: can_requality.then_some(&requality as _),
-            leave: Some(&leave), ..Play::default()
+            leave: Some(&leave),
+            resume: series.is_some().then_some(&resume as _),
+            on_progress: series.as_ref().map(|series| {
+                let state = open_state();
+                let mut told = std::collections::HashMap::new();
+                let mut failures = 0;
+                Box::new(move |eid: &str, now: &Value| {
+                    let (position, duration) = (now["position"].as_f64().unwrap_or(0.0), now["duration"].as_f64().unwrap_or(0.0));
+                    let watched = now["watched"] == true;
+                    if let Some(state) = &state {
+                        series.record(state, eid, position, duration, watched);
+                    }
+                    // the server hears of a change only, never the same place twice
+                    let seen = (position.round() as i64, watched);
+                    // (a server that stopped answering is only tried again when something is finished)
+                    if duration > 0.0 && (failures < 2 || watched) && told.insert(eid.to_string(), seen) != Some(seen) {
+                        failures = if series.report(eid, position, watched) { 0 } else { failures + 1 };
+                    }
+                }) as Box<dyn FnMut(&str, &Value) + '_>
+            }),
+            server: signed_in.then(|| cfg.jellyfin.clone()),
+            ..Play::default()
         }, prepared_cache, &cache_quality)
     };
 
     let Some(mut first) = direct else { return Err(ProviderError("there is no stream to play".into())) };
-    let opened_download = first.2.is_file();
+    let opened_download = first.2.is_file() || first.2.private;
     let hls_played = !first.2.url.starts_with(&ep.server);
     let mut failed_servers: Vec<String> = vec![];
     loop {

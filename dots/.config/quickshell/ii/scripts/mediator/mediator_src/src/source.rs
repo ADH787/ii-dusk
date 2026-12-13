@@ -40,6 +40,8 @@ pub struct Source {
     /// `url` is a DASH manifest for a downloader, which is to take `tracks` of it; mpv freezes on one
     pub dash: bool,
     pub tracks: Vec<String>,
+    /// a Jellyfin item: fetched only by the player, which holds the token; never cached
+    pub private: bool,
 }
 
 /// The usual name of a picture size: 1920x800 is 1080p, 854x480 and 720x486 are 480p.
@@ -78,6 +80,7 @@ impl Source {
             return None;
         }
         Some(Source {
+            private: false,
             url,
             referer: header("referer"),
             user_agent: header("userAgent"),

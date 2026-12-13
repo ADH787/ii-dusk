@@ -287,7 +287,12 @@ pub fn local_file(cfg: &Config, show: &str, episode: &str, title: &str, number: 
         let (season, number) = (season.parse::<i32>().ok()?, number.parse::<f64>().ok()?);
         let root = library_root(cfg, false);
         let mut titles = crate::catalog::scan("shows", &root.to_string_lossy()).0;
-        titles.retain(|t| crate::parse::norm_key(&t.name) == wanted);
+        let imdb = Some(parts[0]);
+        if titles.iter().any(|t| crate::series::imdb_of(t).as_deref() == imdb) {
+            titles.retain(|t| crate::series::imdb_of(t).as_deref() == imdb);
+        } else {
+            titles.retain(|t| crate::parse::norm_key(&t.name) == wanted && crate::series::imdb_of(t).is_none());
+        }
         // two shows of one name (a remake): there is no telling which is meant
         let [found] = &titles[..] else { return None };
         let entry = found.entries.iter().find(|e| e.kind == "episode" && e.season == Some(season) && e.episode == Some(number))?;

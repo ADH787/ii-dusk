@@ -159,6 +159,13 @@ pub enum Cmd {
         #[arg(long)] detach: bool,
         #[arg(long)] json: bool,
     },
+    /// the episode of a library show to play next, as a series that spans files, Jellyfin and streams
+    #[command(hide = true)]
+    Series {
+        query: String,
+        #[arg(long)] path: Option<String>,
+        #[arg(long)] json: bool,
+    },
     /// stream an episode through ani-cli and sync it to AniList
     #[command(hide = true)]
     Stream {
@@ -556,7 +563,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     let mut ctx = Ctx::new();
     let query_is_remote = match &cli.cmd {
         Cmd::Show { query, .. } | Cmd::Continue { query, .. } | Cmd::Playlist { query, .. } | Cmd::Watched { query, .. } | Cmd::Unwatched { query, .. }
-        | Cmd::Probe { query, .. } | Cmd::Stream { query, .. } => query.starts_with("jellyfin/"),
+        | Cmd::Probe { query, .. } | Cmd::Stream { query, .. } | Cmd::Series { query, .. } => query.starts_with("jellyfin/"),
         Cmd::Play { words, .. } | Cmd::Mark { words, .. } => words.first().is_some_and(|w| w.starts_with("jellyfin/")),
         Cmd::Meta { query: Some(q), .. } | Cmd::Info { query: Some(q), .. } | Cmd::Posters { query: Some(q), .. } | Cmd::Anilist { query: Some(q), .. } => q.starts_with("jellyfin/"),
         _ => false,
@@ -591,7 +598,7 @@ fn dispatch(cmd: Cmd, ctx: &mut Ctx) -> Res {
         Cmd::Next { dry_run } => typed::next(ctx, dry_run),
         Cmd::Sources { no_test, json } => typed::sources(ctx, no_test, json),
         c @ (Cmd::List { .. } | Cmd::Mark { .. } | Cmd::Show { .. } | Cmd::Continue { .. } | Cmd::Playlist { .. } | Cmd::Watched { .. } | Cmd::Unwatched { .. }
-            | Cmd::History { .. } | Cmd::Browse { .. } | Cmd::ImportLegacy { .. } | Cmd::Cache { .. } | Cmd::Doctor { .. } | Cmd::Parse { .. }) => library::run(c, ctx),
+            | Cmd::History { .. } | Cmd::Series { .. } | Cmd::Browse { .. } | Cmd::ImportLegacy { .. } | Cmd::Cache { .. } | Cmd::Doctor { .. } | Cmd::Parse { .. }) => library::run(c, ctx),
         c @ (Cmd::Stream { .. } | Cmd::StreamSearch { .. } | Cmd::StreamEpisodes { .. } | Cmd::StreamResolve { .. } | Cmd::StreamControl { .. } | Cmd::StreamState { .. }
             | Cmd::StreamForget { .. } | Cmd::StreamPlay { .. } | Cmd::StreamResume { .. } | Cmd::StreamSync { .. } | Cmd::StreamCheckpoint { .. } | Cmd::Stremio { .. } | Cmd::AnimeBrowse { .. } | Cmd::Download { .. }) => online::run(c, ctx),
         c => services::run(c, ctx),
