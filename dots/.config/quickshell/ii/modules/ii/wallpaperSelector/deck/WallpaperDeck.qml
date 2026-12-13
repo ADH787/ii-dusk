@@ -82,6 +82,7 @@ PanelWindow {
     onIndexChanged: {
         win.pos = win.index;
         paletteTimer.restart();
+        aheadTimer.restart();
         if (win.remote && win.entries.length > 0 && win.index >= win.entries.length - 6) win.whMore();
     }
     Behavior on pos {
@@ -184,6 +185,7 @@ PanelWindow {
             win.index = Math.max(0, Math.min(out.length - 1, win.index));
         }
         paletteTimer.restart();
+        aheadTimer.restart();
     }
     Timer { id: rebuildTimer; interval: 80; onTriggered: win.rebuild() }
 
@@ -480,6 +482,81 @@ PanelWindow {
         }
     }
 
+    // ── the preview behind the cards ─────────────────────────────────────
+    readonly property var videoPattern: /\.(mp4|mkv|webm|avi|mov|m4v|ogv)$/i
+    property var unreadable: ({}) // pictures Qt could not decode: the thumbnailer shows those
+    function fileUrl(path) { return "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F"); }
+    function previewUrl(entry) {
+        if (!entry) return "";
+        if (entry.remote) return win.fullPictures[entry.path] || win.cachedThumbnails[entry.thumb] || "";
+        if (win.videoPattern.test(entry.path)) return "";
+        const url = win.fileUrl(entry.path);
+        return win.unreadable[url] ? "" : url;
+    }
+    readonly property string previewSource: win.previewUrl(win.current)
+    function showPreview() {
+        // A Wallhaven picture with nothing cached yet leaves the last one up.
+        if (win.previewSource !== "" || !win.current?.remote) preview.wanted = win.previewSource;
+    }
+    onPreviewSourceChanged: win.showPreview()
+
+    // The pictures either side, decoded while you look. Each keeps its place in the list as the
+    // fan moves, so only the newcomer is decoded.
+    Timer { id: aheadTimer; interval: 160; onTriggered: win.decodeAhead() }
+    function decodeAhead() {
+        const list = ["", "", "", "", ""];
+        if (!win.remote)
+            for (let i = Math.max(0, win.index - 2); i <= Math.min(win.entries.length - 1, win.index + 2); i++)
+                list[i % list.length] = win.previewUrl(win.entries[i]);
+        preview.ahead = list;
+    }
+
+    // Wallhaven's thumbnail is a few hundred pixels wide, so the card you rest on gets the
+    // picture itself.
+    property var fullPictures: ({}) // picture url -> cached file url, "" when it failed
+    property string fetchingFull: ""
+    onCurrentChanged: if (win.current?.remote) fullTimer.restart()
+    Timer { id: fullTimer; interval: 350; onTriggered: win.loadFullPicture() }
+    function loadFullPicture() {
+        const entry = win.current;
+        if (!entry?.remote || fullFetch.running || entry.path in win.fullPictures) return;
+        win.fetchingFull = entry.path;
+        // Its own folder and limit, so a slow download never holds up the thumbnails.
+        fullFetch.exec(["python3", "-I", `${Directories.scriptPath}/wallpapers/wallhaven-preview-cache.py`,
+            FileUtils.trimFileProtocol(`${Directories.cache}/wallhaven-previews/full`), "256", entry.path]);
+    }
+    Process {
+        id: fullFetch
+        stdout: StdioCollector { id: fullPath }
+        onExited: code => {
+            const saved = code === 0 ? fullPath.text.trim() : "";
+            const next = Object.assign({}, win.fullPictures);
+            next[win.fetchingFull] = saved ? win.fileUrl(saved) : "";
+            win.fullPictures = next;
+            fullTimer.restart(); // you may have moved on while it downloaded
+        }
+    }
+
+    // ── the deck out of the way, to see the whole picture ────────────────
+    property bool bare: false
+    property real deckShown: win.bare ? 0 : 1
+    Behavior on deckShown { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+    onBareChanged: { win.filtersOpen = false; if (win.bare) bareHintTimer.restart(); }
+    Timer { id: bareHintTimer; interval: 2200 }
+
+    // A mouse notch moves one card; a touchpad's many small steps add up to the same.
+    property real wheelTravel: 0
+    function scroll(wheel) {
+        const delta = Math.abs(wheel.angleDelta.y) >= Math.abs(wheel.angleDelta.x) ? wheel.angleDelta.y : wheel.angleDelta.x;
+        if (delta === 0) return;
+        if (delta * win.wheelTravel < 0) win.wheelTravel = 0;
+        win.wheelTravel += delta;
+        const steps = Math.trunc(win.wheelTravel / 120);
+        if (steps === 0) return;
+        win.wheelTravel -= steps * 120;
+        win.move(-steps);
+    }
+
     // ── navigation ───────────────────────────────────────────────────────
     function move(by) {
         if (win.entries.length === 0) return;
@@ -495,6 +572,7 @@ PanelWindow {
         win.refreshFavourites();
         win.rebuild();
         win.scan();
+        win.showPreview();
         keys.forceActiveFocus();
     }
     Component.onDestruction: {
@@ -519,39 +597,44 @@ PanelWindow {
                 color: win.remote ? win.panelBg : Qt.rgba(0, 0, 0, 0.55)
             }
 
+            DeckPreview {
+                id: preview
+                anchors.fill: parent
+                onFailed: source => {
+                    const next = Object.assign({}, win.unreadable);
+                    next[source] = true;
+                    win.unreadable = next;
+                }
+            }
+
+            // Videos, and pictures Qt cannot read, through the shell's thumbnailer.
             ThumbnailImage {
                 anchors.fill: parent
-                sourcePath: win.current && !win.current.remote ? win.current.path : ""
-                thumbnailSizeName: "x-large"
+                sourcePath: win.current && !win.current.remote && win.previewSource === "" ? win.current.path : ""
+                thumbnailSizeName: "xx-large"
                 cache: false
                 fillMode: Image.PreserveAspectCrop
+                z: 2
             }
 
-            Image {
-                anchors.fill: parent
-                source: win.current?.remote ? win.cachedThumbnails[win.current.thumb] ?? "" : ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: false
-            }
-
-            // Darkens toward the bottom so the cards read against any picture.
+            // Just enough shade for the chips above and the cards below; the middle is left as it is.
             Rectangle {
                 anchors.fill: parent
+                z: 3
+                opacity: win.deckShown
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.25) }
-                    GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.05) }
-                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.7) }
+                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.35) }
+                    GradientStop { position: 0.16; color: "transparent" }
+                    GradientStop { position: 0.6; color: "transparent" }
+                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.62) }
                 }
             }
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: win.close()
-                onWheel: wheel => {
-                    const delta = Math.abs(wheel.angleDelta.y) > Math.abs(wheel.angleDelta.x) ? wheel.angleDelta.y : wheel.angleDelta.x;
-                    win.move(delta > 0 ? -1 : 1);
-                }
+                z: 4
+                onClicked: { if (win.bare) win.bare = false; else win.close(); }
+                onWheel: wheel => win.scroll(wheel)
             }
 
             // ── the fan ───────────────────────────────────────────────────────
@@ -560,7 +643,10 @@ PanelWindow {
                 delegate: Item {
                     id: slot
                     required property int index
-                    readonly property int cardIndex: Math.round(win.pos) + slot.index - win.reach
+                    // A slot keeps its card while the fan moves; only the one falling off an end takes a new one.
+                    readonly property int count: win.reach * 2 + 1
+                    readonly property int lowest: Math.round(win.pos) - win.reach
+                    readonly property int cardIndex: lowest + ((slot.index - lowest) % count + count) % count
                     readonly property bool inRange: cardIndex >= 0 && cardIndex < win.entries.length
                     readonly property var entry: inRange ? win.entries[cardIndex] : null
                     readonly property real d: cardIndex - win.pos
@@ -568,15 +654,16 @@ PanelWindow {
                     readonly property real front: Math.max(0, 1 - ad)
                     readonly property real theta: d * win.step
 
-                    visible: inRange
+                    visible: inRange && win.deckShown > 0
                     width: win.cardW
                     height: win.cardH
                     x: win.width / 2 + win.arcR * Math.sin(theta) - width / 2
                     y: win.frontCenterY + win.arcR * (1 - Math.cos(theta)) - height / 2 - front * win.lift
-                        + (1 - win.shown) * win.cardH * 1.4
+                        + (1 - win.shown) * win.cardH * 1.4 + (1 - win.deckShown) * win.cardH * 1.8
                     rotation: theta * 180 / Math.PI
                     scale: 1 + 0.2 * front
                     z: 100 - Math.round(ad * 10)
+                    enabled: !win.bare
 
                     DeckCard {
                         id: slotCard
@@ -603,510 +690,565 @@ PanelWindow {
                             if (slot.ad < 0.5) win.activate(slot.entry);
                             else win.jump(slot.cardIndex);
                         }
-                        onWheel: wheel => win.move(wheel.angleDelta.y > 0 ? -1 : 1)
+                        onWheel: wheel => win.scroll(wheel)
                     }
                 }
             }
 
-            // ── the actions above the card in front ───────────────────────────
-            Row {
-                visible: win.current !== null
-                spacing: 10 * win.u
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: win.frontCenterY - win.cardH * 0.6 - win.lift - 54 * win.u
+            Item {
+                anchors.fill: parent
                 z: 200
+                opacity: win.deckShown
+                visible: opacity > 0
+                enabled: !win.bare
 
-                Rectangle {
-                    visible: !win.remote
-                    width: 38 * win.u
-                    height: 38 * win.u
-                    radius: height / 2
-                    color: ColorUtils.transparentize(win.panelBg, 0.06)
-                    MaterialSymbol {
-                        anchors.centerIn: parent
-                        text: "favorite"
-                        fill: win.current && win.favouriteSet[win.current.path] === true ? 1 : 0
-                        iconSize: 20 * win.u
-                        color: win.accent
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: win.toggleFavourite(win.current.path)
-                    }
-                }
-                Rectangle {
-                    width: setRow.implicitWidth + 28 * win.u
-                    height: 38 * win.u
-                    radius: height / 2
-                    color: win.accent
-                    Row {
-                        id: setRow
-                        anchors.centerIn: parent
-                        spacing: 8 * win.u
-                        MaterialSymbol {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "wallpaper"
-                            iconSize: 18 * win.u
-                            color: win.accentInk
-                        }
-                        StyledText {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: win.downloading !== "" ? Translation.tr("Downloading…")
-                                : win.remote ? Translation.tr("Download and set")
-                                : win.targetLabel !== "" ? Translation.tr("Set for %1").arg(win.targetLabel)
-                                : Translation.tr("Set wallpaper")
-                            font.pixelSize: 14 * win.u
-                            font.weight: Font.DemiBold
-                            color: win.accentInk
-                        }
-                        MaterialSymbol {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "keyboard_return"
-                            iconSize: 16 * win.u
-                            color: win.accentInk
-                            opacity: 0.7
-                        }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: win.activate(win.current)
-                    }
-                }
-            }
+                // ── the actions above the card in front ───────────────────────────
+                Row {
+                    visible: win.current !== null
+                    spacing: 10 * win.u
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: win.frontCenterY - win.cardH * 0.6 - win.lift - 54 * win.u
+                    z: 200
 
-            // ── the source and the count ──────────────────────────────────────
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 26 * win.u
-                spacing: 6 * win.u
-                z: 200
-
-                Repeater {
-                    model: [
-                        { "key": "folder", "label": Translation.tr("Folder"), "icon": "folder" },
-                        { "key": "favourites", "label": Translation.tr("Favourites"), "icon": "favorite" },
-                        { "key": "wallhaven", "label": "Wallhaven", "icon": "travel_explore" }
-                    ]
-                    delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool on: win.source === modelData.key
-                        width: tabRow.implicitWidth + 24 * win.u
-                        height: 32 * win.u
+                    Rectangle {
+                        visible: !win.remote
+                        width: 38 * win.u
+                        height: 38 * win.u
                         radius: height / 2
-                        color: on ? win.accent : ColorUtils.transparentize(win.panelBg, 0.06)
-                        Row {
-                            id: tabRow
+                        color: ColorUtils.transparentize(win.panelBg, 0.06)
+                        MaterialSymbol {
                             anchors.centerIn: parent
-                            spacing: 6 * win.u
+                            text: "favorite"
+                            fill: win.current && win.favouriteSet[win.current.path] === true ? 1 : 0
+                            iconSize: 20 * win.u
+                            color: win.accent
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.toggleFavourite(win.current.path)
+                        }
+                    }
+                    Rectangle {
+                        width: 38 * win.u
+                        height: 38 * win.u
+                        radius: height / 2
+                        color: ColorUtils.transparentize(win.panelBg, 0.06)
+                        MaterialSymbol {
+                            anchors.centerIn: parent
+                            text: "fullscreen"
+                            iconSize: 22 * win.u
+                            color: win.accent
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.bare = true
+                        }
+                    }
+                    Rectangle {
+                        width: setRow.implicitWidth + 28 * win.u
+                        height: 38 * win.u
+                        radius: height / 2
+                        color: win.accent
+                        Row {
+                            id: setRow
+                            anchors.centerIn: parent
+                            spacing: 8 * win.u
                             MaterialSymbol {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.icon
-                                fill: on ? 1 : 0
-                                iconSize: 16 * win.u
-                                color: on ? win.accentInk : win.inkOn
+                                text: "wallpaper"
+                                iconSize: 18 * win.u
+                                color: win.accentInk
                             }
                             StyledText {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.label
-                                font.pixelSize: 13 * win.u
-                                color: on ? win.accentInk : win.inkOn
+                                text: win.downloading !== "" ? Translation.tr("Downloading…")
+                                    : win.remote ? Translation.tr("Download and set")
+                                    : win.targetLabel !== "" ? Translation.tr("Set for %1").arg(win.targetLabel)
+                                    : Translation.tr("Set wallpaper")
+                                font.pixelSize: 14 * win.u
+                                font.weight: Font.DemiBold
+                                color: win.accentInk
+                            }
+                            MaterialSymbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "keyboard_return"
+                                iconSize: 16 * win.u
+                                color: win.accentInk
+                                opacity: 0.7
                             }
                         }
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: win.source = modelData.key
+                            onClicked: win.activate(win.current)
                         }
                     }
                 }
-                Rectangle { // sub-folders on or off (folder tab)
-                    visible: win.source === "folder"
-                    width: subRow.implicitWidth + 24 * win.u
-                    height: 32 * win.u
-                    radius: height / 2
-                    color: win.subfolders ? ColorUtils.transparentize(win.accent, 0.55) : ColorUtils.transparentize(win.panelBg, 0.06)
-                    Row {
-                        id: subRow
-                        anchors.centerIn: parent
-                        spacing: 6 * win.u
-                        MaterialSymbol {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "account_tree"
-                            iconSize: 16 * win.u
-                            color: win.inkOn
+
+                // ── the source and the count ──────────────────────────────────────
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 26 * win.u
+                    spacing: 6 * win.u
+                    z: 200
+
+                    Repeater {
+                        model: [
+                            { "key": "folder", "label": Translation.tr("Folder"), "icon": "folder" },
+                            { "key": "favourites", "label": Translation.tr("Favourites"), "icon": "favorite" },
+                            { "key": "wallhaven", "label": "Wallhaven", "icon": "travel_explore" }
+                        ]
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool on: win.source === modelData.key
+                            width: tabRow.implicitWidth + 24 * win.u
+                            height: 32 * win.u
+                            radius: height / 2
+                            color: on ? win.accent : ColorUtils.transparentize(win.panelBg, 0.06)
+                            Row {
+                                id: tabRow
+                                anchors.centerIn: parent
+                                spacing: 6 * win.u
+                                MaterialSymbol {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.icon
+                                    fill: on ? 1 : 0
+                                    iconSize: 16 * win.u
+                                    color: on ? win.accentInk : win.inkOn
+                                }
+                                StyledText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    font.pixelSize: 13 * win.u
+                                    color: on ? win.accentInk : win.inkOn
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.source = modelData.key
+                            }
                         }
+                    }
+                    Rectangle { // sub-folders on or off (folder tab)
+                        visible: win.source === "folder"
+                        width: subRow.implicitWidth + 24 * win.u
+                        height: 32 * win.u
+                        radius: height / 2
+                        color: win.subfolders ? ColorUtils.transparentize(win.accent, 0.55) : ColorUtils.transparentize(win.panelBg, 0.06)
+                        Row {
+                            id: subRow
+                            anchors.centerIn: parent
+                            spacing: 6 * win.u
+                            MaterialSymbol {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "account_tree"
+                                iconSize: 16 * win.u
+                                color: win.inkOn
+                            }
+                            StyledText {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Translation.tr("Subfolders")
+                                font.pixelSize: 13 * win.u
+                                color: win.inkOn
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Config.options.wallpaperSelector.deckSubfolders = !win.subfolders
+                        }
+                    }
+                    Rectangle {
+                        width: countText.implicitWidth + 24 * win.u
+                        height: 32 * win.u
+                        radius: height / 2
+                        color: ColorUtils.transparentize(win.panelBg, 0.06)
                         StyledText {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Translation.tr("Subfolders")
+                            id: countText
+                            anchors.centerIn: parent
+                            text: win.entries.length > 0 ? (win.index + 1) + " / " + win.entries.length : "0"
                             font.pixelSize: 13 * win.u
                             color: win.inkOn
                         }
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Config.options.wallpaperSelector.deckSubfolders = !win.subfolders
-                    }
                 }
-                Rectangle {
-                    width: countText.implicitWidth + 24 * win.u
-                    height: 32 * win.u
-                    radius: height / 2
-                    color: ColorUtils.transparentize(win.panelBg, 0.06)
-                    StyledText {
-                        id: countText
-                        anchors.centerIn: parent
-                        text: win.entries.length > 0 ? (win.index + 1) + " / " + win.entries.length : "0"
-                        font.pixelSize: 13 * win.u
-                        color: win.inkOn
-                    }
-                }
-            }
 
-            // The Wallhaven search field: / focuses it, Enter searches, Esc returns to the cards.
-            Rectangle {
-                id: whSearchBar
-                visible: win.remote
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 72 * win.u
-                z: 200
-                width: 420 * win.u
-                height: 36 * win.u
-                radius: height / 2
-                color: win.panelBg
-                border.width: win.searching ? 2 : 0
-                border.color: win.accent
-                MaterialSymbol {
-                    x: 12 * win.u
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: win.whLoading ? "hourglass_top" : "search"
-                    iconSize: 18 * win.u
-                    color: win.inkDim
-                }
-                TextInput {
-                    id: searchInput
-                    horizontalAlignment: LayoutMirroring.enabled ? TextInput.AlignLeft : undefined
-                    anchors.fill: parent
-                    anchors.leftMargin: 40 * win.u
-                    anchors.rightMargin: 14 * win.u
-                    verticalAlignment: TextInput.AlignVCenter
-                    clip: true
-                    font.pixelSize: 14 * win.u
-                    color: win.inkOn
-                    selectionColor: win.accent
-                    selectedTextColor: win.accentInk
-                    onAccepted: { win.whSearch(text); win.searching = false; keys.forceActiveFocus(); }
-                    Keys.onEscapePressed: { win.searching = false; keys.forceActiveFocus(); }
-                    onActiveFocusChanged: win.searching = activeFocus
-                    StyledText {
-                        width: parent.width
-                        visible: searchInput.text.length === 0
+                // The Wallhaven search field: / focuses it, Enter searches, Esc returns to the cards.
+                Rectangle {
+                    id: whSearchBar
+                    visible: win.remote
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 72 * win.u
+                    z: 200
+                    width: 420 * win.u
+                    height: 36 * win.u
+                    radius: height / 2
+                    color: win.panelBg
+                    border.width: win.searching ? 2 : 0
+                    border.color: win.accent
+                    MaterialSymbol {
+                        x: 12 * win.u
                         anchors.verticalCenter: parent.verticalCenter
-                        text: Translation.tr("Search Wallhaven   ( / )   ·   S sort: %1").arg(WallpaperBrowser.currentSortType)
-                        font.pixelSize: 13 * win.u
+                        text: win.whLoading ? "hourglass_top" : "search"
+                        iconSize: 18 * win.u
                         color: win.inkDim
                     }
-                }
-            }
-
-            // ── the filters: a pill beside the search field opens a panel of grouped choices ──
-            component Seg: Item {
-                id: seg
-                property string title: ""
-                property var options: [] // { label, on, dim }
-                signal picked(int index)
-                implicitHeight: segTitle.implicitHeight + 7 * win.u + segFlow.implicitHeight
-                height: implicitHeight
-                StyledText {
-                    id: segTitle
-                    text: seg.title.toUpperCase()
-                    font.pixelSize: 10 * win.u
-                    font.weight: Font.Bold
-                    font.letterSpacing: 0.8
-                    color: win.inkDim
-                    opacity: 0.8
-                }
-                Flow {
-                    id: segFlow
-                    y: segTitle.implicitHeight + 7 * win.u
-                    width: parent.width
-                    spacing: 5 * win.u
-                    Repeater {
-                        model: seg.options
-                        delegate: Rectangle {
-                            id: opt
-                            required property var modelData
-                            required property int index
-                            width: optText.implicitWidth + 24 * win.u
-                            height: 30 * win.u
-                            radius: height / 2
-                            color: modelData.on ? win.accent : optMouse.containsMouse ? win.chipBgHover : win.chipBg
-                            border.width: modelData.on ? 0 : 1
-                            border.color: ColorUtils.transparentize(win.hairline, 0.35)
-                            opacity: modelData.dim ? 0.5 : 1
-                            Behavior on color { ColorAnimation { duration: 140 } }
-                            StyledText {
-                                id: optText
-                                anchors.centerIn: parent
-                                text: modelData.label
-                                font.pixelSize: 12 * win.u
-                                font.weight: modelData.on ? Font.DemiBold : Font.Normal
-                                color: modelData.on ? win.accentInk : win.inkOn
-                            }
-                            MouseArea {
-                                id: optMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: seg.picked(opt.index)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle { // the pill
-                id: filterPill
-                visible: win.remote
-                x: whSearchBar.x + whSearchBar.width + 10 * win.u
-                y: whSearchBar.y
-                z: 210
-                width: pillRow.implicitWidth + 24 * win.u
-                height: whSearchBar.height
-                radius: height / 2
-                color: win.filtersOpen ? win.accent : win.panelBg
-                border.width: win.filtersOpen ? 0 : 1
-                border.color: ColorUtils.transparentize(win.hairline, 0.35)
-                Behavior on color { ColorAnimation { duration: 140 } }
-                Row {
-                    id: pillRow
-                    anchors.centerIn: parent
-                    spacing: 6 * win.u
-                    MaterialSymbol {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "tune"
-                        iconSize: 18 * win.u
-                        color: win.filtersOpen ? win.accentInk : win.inkOn
-                    }
-                    StyledText {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: win.filterCount > 0 ? Translation.tr("Filters · %1").arg(win.filterCount) : Translation.tr("Filters")
-                        font.pixelSize: 13 * win.u
-                        color: win.filtersOpen ? win.accentInk : win.inkOn
-                    }
-                    MaterialSymbol {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "expand_more"
-                        iconSize: 18 * win.u
-                        rotation: win.filtersOpen ? 180 : 0
-                        Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                        color: win.filtersOpen ? win.accentInk : win.inkOn
-                    }
-                }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.filtersOpen = !win.filtersOpen }
-            }
-
-            RectangularShadow {
-                visible: filterPanel.visible
-                anchors.fill: filterPanel
-                offset.y: 10 * win.u
-                blur: 36 * win.u
-                radius: filterPanel.radius
-                color: Qt.rgba(0, 0, 0, 0.5 * filterPanel.opacity)
-                z: 204
-            }
-            Rectangle { // the panel
-                id: filterPanel
-                visible: win.remote && height > 1
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: whSearchBar.y + whSearchBar.height + 12 * win.u
-                z: 205
-                width: Math.min(parent.width - 80 * win.u, 720 * win.u)
-                height: win.filtersOpen ? filterColumn.implicitHeight + 40 * win.u : 0
-                radius: 20 * win.u
-                clip: true
-                opacity: win.filtersOpen ? 1 : 0
-                color: win.panelBg
-                border.width: 1
-                border.color: ColorUtils.transparentize(win.hairline, 0.3)
-                Behavior on height { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 160 } }
-                MouseArea { anchors.fill: parent } // keeps clicks off the backdrop
-
-                Column {
-                    id: filterColumn
-                    x: 22 * win.u
-                    y: 18 * win.u
-                    width: parent.width - 44 * win.u
-                    spacing: 16 * win.u
-
-                    // header
-                    Item {
-                        width: parent.width
-                        height: 28 * win.u
-                        Row {
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8 * win.u
-                            MaterialSymbol {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "tune"
-                                iconSize: 20 * win.u
-                                color: win.accent
-                            }
-                            StyledText {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Translation.tr("Wallhaven filters")
-                                font.pixelSize: 15 * win.u
-                                font.weight: Font.DemiBold
-                                color: win.inkOn
-                            }
-                        }
-                        Rectangle {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: win.filterCount > 0
-                            width: resetRow.implicitWidth + 22 * win.u
-                            height: 28 * win.u
-                            radius: height / 2
-                            color: resetMouse.containsMouse ? win.chipBgHover : win.chipBg
-                            Row {
-                                id: resetRow
-                                anchors.centerIn: parent
-                                spacing: 5 * win.u
-                                MaterialSymbol { anchors.verticalCenter: parent.verticalCenter; text: "restart_alt"; iconSize: 16 * win.u; color: win.inkOn }
-                                StyledText { anchors.verticalCenter: parent.verticalCenter; text: Translation.tr("Reset"); font.pixelSize: 12 * win.u; color: win.inkOn }
-                            }
-                            MouseArea { id: resetMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.resetFilters() }
-                        }
-                    }
-
-                    Rectangle { width: parent.width; height: 1; color: ColorUtils.transparentize(win.hairline, 0.5) }
-
-                    Row {
-                        width: parent.width
-                        spacing: 20 * win.u
-                        readonly property real cell: (width - spacing * 2) / 3
-                        Seg {
-                            width: parent.cell
-                            title: Translation.tr("Category")
-                            options: [
-                                { "label": Translation.tr("General"), "on": win.bit(WallpaperBrowser.effectiveCategories, 0) },
-                                { "label": Translation.tr("Anime"), "on": win.bit(WallpaperBrowser.effectiveCategories, 1) },
-                                { "label": Translation.tr("People"), "on": win.bit(WallpaperBrowser.effectiveCategories, 2) }
-                            ]
-                            onPicked: i => win.toggleCategory(i)
-                        }
-                        Seg {
-                            width: parent.cell
-                            title: Translation.tr("Purity")
-                            options: [
-                                { "label": "SFW", "on": win.bit(Config.options.wallhaven.purity, 0) },
-                                { "label": Translation.tr("Sketchy"), "on": win.bit(Config.options.wallhaven.purity, 1) },
-                                { "label": win.hasKey ? "NSFW" : "NSFW 🔒", "on": win.hasKey && win.bit(Config.options.wallhaven.purity, 2), "dim": !win.hasKey }
-                            ]
-                            onPicked: i => win.togglePurity(i)
-                        }
-                        Seg {
-                            width: parent.cell
-                            title: Translation.tr("Order")
-                            options: [
-                                { "label": Translation.tr("Newest"), "on": Config.options.wallhaven.order !== "asc" },
-                                { "label": Translation.tr("Oldest"), "on": Config.options.wallhaven.order === "asc" }
-                            ]
-                            onPicked: i => win.setWh("order", i === 1 ? "asc" : "desc")
-                        }
-                    }
-
-                    Seg {
-                        width: parent.width
-                        title: Translation.tr("Sort by")
-                        options: win.whSorts.map(v => ({ "label": v.replace("_", " "), "on": WallpaperBrowser.currentSortType === v }))
-                        onPicked: i => { WallpaperBrowser.setSort(win.whSorts[i]); win.whSearch(win.whQuery); }
-                    }
-                    Seg {
-                        width: parent.width
-                        title: Translation.tr("Period")
-                        options: [{ "label": Translation.tr("Any time"), "on": WallpaperBrowser.currentSortType !== "toplist" }].concat(
-                            win.whRanges.map(v => ({ "label": win.rangeNames[v], "on": WallpaperBrowser.currentSortType === "toplist" && Config.options.wallhaven.topRange === v })))
-                        onPicked: i => win.pickPeriod(i === 0 ? "" : win.whRanges[i - 1])
-                    }
-
-                    Row {
-                        width: parent.width
-                        spacing: 20 * win.u
-                        readonly property real cell: (width - spacing) / 2
-                        Seg {
-                            width: parent.cell
-                            title: Translation.tr("Minimum size")
-                            options: win.whResolutions.map(v => ({ "label": win.resolutionNames[v] ?? v, "on": Config.options.wallhaven.atleast === v }))
-                            onPicked: i => win.setWh("atleast", win.whResolutions[i])
-                        }
-                        Seg {
-                            width: parent.cell
-                            title: Translation.tr("Aspect ratio")
-                            options: win.whRatios.map(v => ({ "label": v === "" ? Translation.tr("Any") : v.replace("x", ":"), "on": Config.options.wallhaven.ratios === v }))
-                            onPicked: i => win.setWh("ratios", win.whRatios[i])
-                        }
-                    }
-
-                    Item {
-                        width: parent.width
-                        height: colourTitle.implicitHeight + 9 * win.u + 26 * win.u
+                    TextInput {
+                        id: searchInput
+                        horizontalAlignment: LayoutMirroring.enabled ? TextInput.AlignLeft : undefined
+                        anchors.fill: parent
+                        anchors.leftMargin: 40 * win.u
+                        anchors.rightMargin: 14 * win.u
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        font.pixelSize: 14 * win.u
+                        color: win.inkOn
+                        selectionColor: win.accent
+                        selectedTextColor: win.accentInk
+                        onAccepted: { win.whSearch(text); win.searching = false; keys.forceActiveFocus(); }
+                        Keys.onEscapePressed: { win.searching = false; keys.forceActiveFocus(); }
+                        onActiveFocusChanged: win.searching = activeFocus
                         StyledText {
-                            id: colourTitle
-                            text: Translation.tr("Colour").toUpperCase()
-                            font.pixelSize: 10 * win.u
-                            font.weight: Font.Bold
-                            font.letterSpacing: 0.8
+                            width: parent.width
+                            visible: searchInput.text.length === 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Translation.tr("Search Wallhaven   ( / )   ·   S sort: %1").arg(WallpaperBrowser.currentSortType)
+                            font.pixelSize: 13 * win.u
                             color: win.inkDim
-                            opacity: 0.8
                         }
-                        Row {
-                            y: colourTitle.implicitHeight + 9 * win.u
-                            spacing: 9 * win.u
-                            Repeater {
-                                model: win.whPalette
-                                delegate: Rectangle {
-                                    required property string modelData
-                                    readonly property bool chosen: Config.options.wallhaven.colors === modelData
-                                    width: 24 * win.u
-                                    height: width
-                                    radius: width / 2
-                                    color: "#" + modelData
-                                    scale: chosen ? 1.2 : swatchMouse.containsMouse ? 1.1 : 1
-                                    Behavior on scale { NumberAnimation { duration: 120 } }
-                                    border.width: chosen ? 3 * win.u : 1
-                                    border.color: chosen ? win.accent : ColorUtils.transparentize(win.inkOn, 0.7)
-                                    MouseArea { id: swatchMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.pickColor(modelData) }
+                    }
+                }
+
+                // ── the filters: a pill beside the search field opens a panel of grouped choices ──
+                component Seg: Item {
+                    id: seg
+                    property string title: ""
+                    property var options: [] // { label, on, dim }
+                    signal picked(int index)
+                    implicitHeight: segTitle.implicitHeight + 7 * win.u + segFlow.implicitHeight
+                    height: implicitHeight
+                    StyledText {
+                        id: segTitle
+                        text: seg.title.toUpperCase()
+                        font.pixelSize: 10 * win.u
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.8
+                        color: win.inkDim
+                        opacity: 0.8
+                    }
+                    Flow {
+                        id: segFlow
+                        y: segTitle.implicitHeight + 7 * win.u
+                        width: parent.width
+                        spacing: 5 * win.u
+                        Repeater {
+                            model: seg.options
+                            delegate: Rectangle {
+                                id: opt
+                                required property var modelData
+                                required property int index
+                                width: optText.implicitWidth + 24 * win.u
+                                height: 30 * win.u
+                                radius: height / 2
+                                color: modelData.on ? win.accent : optMouse.containsMouse ? win.chipBgHover : win.chipBg
+                                border.width: modelData.on ? 0 : 1
+                                border.color: ColorUtils.transparentize(win.hairline, 0.35)
+                                opacity: modelData.dim ? 0.5 : 1
+                                Behavior on color { ColorAnimation { duration: 140 } }
+                                StyledText {
+                                    id: optText
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    font.pixelSize: 12 * win.u
+                                    font.weight: modelData.on ? Font.DemiBold : Font.Normal
+                                    color: modelData.on ? win.accentInk : win.inkOn
+                                }
+                                MouseArea {
+                                    id: optMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: seg.picked(opt.index)
                                 }
                             }
                         }
                     }
                 }
+
+                Rectangle { // the pill
+                    id: filterPill
+                    visible: win.remote
+                    x: whSearchBar.x + whSearchBar.width + 10 * win.u
+                    y: whSearchBar.y
+                    z: 210
+                    width: pillRow.implicitWidth + 24 * win.u
+                    height: whSearchBar.height
+                    radius: height / 2
+                    color: win.filtersOpen ? win.accent : win.panelBg
+                    border.width: win.filtersOpen ? 0 : 1
+                    border.color: ColorUtils.transparentize(win.hairline, 0.35)
+                    Behavior on color { ColorAnimation { duration: 140 } }
+                    Row {
+                        id: pillRow
+                        anchors.centerIn: parent
+                        spacing: 6 * win.u
+                        MaterialSymbol {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "tune"
+                            iconSize: 18 * win.u
+                            color: win.filtersOpen ? win.accentInk : win.inkOn
+                        }
+                        StyledText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: win.filterCount > 0 ? Translation.tr("Filters · %1").arg(win.filterCount) : Translation.tr("Filters")
+                            font.pixelSize: 13 * win.u
+                            color: win.filtersOpen ? win.accentInk : win.inkOn
+                        }
+                        MaterialSymbol {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "expand_more"
+                            iconSize: 18 * win.u
+                            rotation: win.filtersOpen ? 180 : 0
+                            Behavior on rotation { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                            color: win.filtersOpen ? win.accentInk : win.inkOn
+                        }
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.filtersOpen = !win.filtersOpen }
+                }
+
+                RectangularShadow {
+                    visible: filterPanel.visible
+                    anchors.fill: filterPanel
+                    offset.y: 10 * win.u
+                    blur: 36 * win.u
+                    radius: filterPanel.radius
+                    color: Qt.rgba(0, 0, 0, 0.5 * filterPanel.opacity)
+                    z: 204
+                }
+                Rectangle { // the panel
+                    id: filterPanel
+                    visible: win.remote && height > 1
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: whSearchBar.y + whSearchBar.height + 12 * win.u
+                    z: 205
+                    width: Math.min(parent.width - 80 * win.u, 720 * win.u)
+                    height: win.filtersOpen ? filterColumn.implicitHeight + 40 * win.u : 0
+                    radius: 20 * win.u
+                    clip: true
+                    opacity: win.filtersOpen ? 1 : 0
+                    color: win.panelBg
+                    border.width: 1
+                    border.color: ColorUtils.transparentize(win.hairline, 0.3)
+                    Behavior on height { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 160 } }
+                    MouseArea { anchors.fill: parent; onWheel: {} } // keeps clicks and scrolling off the backdrop
+
+                    Column {
+                        id: filterColumn
+                        x: 22 * win.u
+                        y: 18 * win.u
+                        width: parent.width - 44 * win.u
+                        spacing: 16 * win.u
+
+                        // header
+                        Item {
+                            width: parent.width
+                            height: 28 * win.u
+                            Row {
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8 * win.u
+                                MaterialSymbol {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "tune"
+                                    iconSize: 20 * win.u
+                                    color: win.accent
+                                }
+                                StyledText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Translation.tr("Wallhaven filters")
+                                    font.pixelSize: 15 * win.u
+                                    font.weight: Font.DemiBold
+                                    color: win.inkOn
+                                }
+                            }
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: win.filterCount > 0
+                                width: resetRow.implicitWidth + 22 * win.u
+                                height: 28 * win.u
+                                radius: height / 2
+                                color: resetMouse.containsMouse ? win.chipBgHover : win.chipBg
+                                Row {
+                                    id: resetRow
+                                    anchors.centerIn: parent
+                                    spacing: 5 * win.u
+                                    MaterialSymbol { anchors.verticalCenter: parent.verticalCenter; text: "restart_alt"; iconSize: 16 * win.u; color: win.inkOn }
+                                    StyledText { anchors.verticalCenter: parent.verticalCenter; text: Translation.tr("Reset"); font.pixelSize: 12 * win.u; color: win.inkOn }
+                                }
+                                MouseArea { id: resetMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.resetFilters() }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: ColorUtils.transparentize(win.hairline, 0.5) }
+
+                        Row {
+                            width: parent.width
+                            spacing: 20 * win.u
+                            readonly property real cell: (width - spacing * 2) / 3
+                            Seg {
+                                width: parent.cell
+                                title: Translation.tr("Category")
+                                options: [
+                                    { "label": Translation.tr("General"), "on": win.bit(WallpaperBrowser.effectiveCategories, 0) },
+                                    { "label": Translation.tr("Anime"), "on": win.bit(WallpaperBrowser.effectiveCategories, 1) },
+                                    { "label": Translation.tr("People"), "on": win.bit(WallpaperBrowser.effectiveCategories, 2) }
+                                ]
+                                onPicked: i => win.toggleCategory(i)
+                            }
+                            Seg {
+                                width: parent.cell
+                                title: Translation.tr("Purity")
+                                options: [
+                                    { "label": "SFW", "on": win.bit(Config.options.wallhaven.purity, 0) },
+                                    { "label": Translation.tr("Sketchy"), "on": win.bit(Config.options.wallhaven.purity, 1) },
+                                    { "label": win.hasKey ? "NSFW" : "NSFW 🔒", "on": win.hasKey && win.bit(Config.options.wallhaven.purity, 2), "dim": !win.hasKey }
+                                ]
+                                onPicked: i => win.togglePurity(i)
+                            }
+                            Seg {
+                                width: parent.cell
+                                title: Translation.tr("Order")
+                                options: [
+                                    { "label": Translation.tr("Newest"), "on": Config.options.wallhaven.order !== "asc" },
+                                    { "label": Translation.tr("Oldest"), "on": Config.options.wallhaven.order === "asc" }
+                                ]
+                                onPicked: i => win.setWh("order", i === 1 ? "asc" : "desc")
+                            }
+                        }
+
+                        Seg {
+                            width: parent.width
+                            title: Translation.tr("Sort by")
+                            options: win.whSorts.map(v => ({ "label": v.replace("_", " "), "on": WallpaperBrowser.currentSortType === v }))
+                            onPicked: i => { WallpaperBrowser.setSort(win.whSorts[i]); win.whSearch(win.whQuery); }
+                        }
+                        Seg {
+                            width: parent.width
+                            title: Translation.tr("Period")
+                            options: [{ "label": Translation.tr("Any time"), "on": WallpaperBrowser.currentSortType !== "toplist" }].concat(
+                                win.whRanges.map(v => ({ "label": win.rangeNames[v], "on": WallpaperBrowser.currentSortType === "toplist" && Config.options.wallhaven.topRange === v })))
+                            onPicked: i => win.pickPeriod(i === 0 ? "" : win.whRanges[i - 1])
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: 20 * win.u
+                            readonly property real cell: (width - spacing) / 2
+                            Seg {
+                                width: parent.cell
+                                title: Translation.tr("Minimum size")
+                                options: win.whResolutions.map(v => ({ "label": win.resolutionNames[v] ?? v, "on": Config.options.wallhaven.atleast === v }))
+                                onPicked: i => win.setWh("atleast", win.whResolutions[i])
+                            }
+                            Seg {
+                                width: parent.cell
+                                title: Translation.tr("Aspect ratio")
+                                options: win.whRatios.map(v => ({ "label": v === "" ? Translation.tr("Any") : v.replace("x", ":"), "on": Config.options.wallhaven.ratios === v }))
+                                onPicked: i => win.setWh("ratios", win.whRatios[i])
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: colourTitle.implicitHeight + 9 * win.u + 26 * win.u
+                            StyledText {
+                                id: colourTitle
+                                text: Translation.tr("Colour").toUpperCase()
+                                font.pixelSize: 10 * win.u
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.8
+                                color: win.inkDim
+                                opacity: 0.8
+                            }
+                            Row {
+                                y: colourTitle.implicitHeight + 9 * win.u
+                                spacing: 9 * win.u
+                                Repeater {
+                                    model: win.whPalette
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        readonly property bool chosen: Config.options.wallhaven.colors === modelData
+                                        width: 24 * win.u
+                                        height: width
+                                        radius: width / 2
+                                        color: "#" + modelData
+                                        scale: chosen ? 1.2 : swatchMouse.containsMouse ? 1.1 : 1
+                                        Behavior on scale { NumberAnimation { duration: 120 } }
+                                        border.width: chosen ? 3 * win.u : 1
+                                        border.color: chosen ? win.accent : ColorUtils.transparentize(win.inkOn, 0.7)
+                                        MouseArea { id: swatchMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.pickColor(modelData) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                StyledText {
+                    visible: win.entries.length === 0
+                    anchors.centerIn: parent
+                    text: win.remote ? (win.whLoading ? Translation.tr("Loading…") : win.whError !== "" ? win.whError : Translation.tr("Nothing found"))
+                        : Wallpapers.directoryLoading ? Translation.tr("Loading…")
+                        : win.source === "favourites" ? Translation.tr("No favourites yet. Press F on a card.")
+                        : Translation.tr("No wallpapers in this folder")
+                    font.pixelSize: 18 * win.u
+                    color: win.inkOn
+                }
+
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 5 * win.u
+                    width: hintText.implicitWidth + 24 * win.u
+                    height: hintText.implicitHeight + 8 * win.u
+                    radius: height / 2
+                    color: ColorUtils.transparentize(win.panelBg, 0.15)
+                    z: 200
+                    StyledText {
+                        id: hintText
+                        anchors.centerIn: parent
+                        text: win.remote ? Translation.tr("←/→ move  ·  ↑ full view  ·  Enter download & set  ·  / search  ·  V filters  ·  S sort  ·  Tab source  ·  Esc close")
+                            : Translation.tr("←/→ move  ·  ↑ full view  ·  Enter set  ·  F favourite  ·  R random  ·  Tab source  ·  Esc close")
+                        font.pixelSize: 11 * win.u
+                        color: win.inkDim
+                    }
+                }
             }
 
-            StyledText {
-                visible: win.entries.length === 0
-                anchors.centerIn: parent
-                text: win.remote ? (win.whLoading ? Translation.tr("Loading…") : win.whError !== "" ? win.whError : Translation.tr("Nothing found"))
-                    : Wallpapers.directoryLoading ? Translation.tr("Loading…")
-                    : win.source === "favourites" ? Translation.tr("No favourites yet. Press F on a card.")
-                    : Translation.tr("No wallpapers in this folder")
-                font.pixelSize: 18 * win.u
-                color: win.inkOn
-            }
-
-            StyledText {
+            // With the deck away: how to get it back, for a moment.
+            Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8 * win.u
-                text: win.remote ? Translation.tr("←/→ move  ·  Enter download & set  ·  / search  ·  V filters  ·  S sort  ·  Tab source  ·  Esc close")
-                    : Translation.tr("←/→ move  ·  Enter set  ·  F favourite  ·  R random  ·  Tab source  ·  Esc close")
-                font.pixelSize: 11 * win.u
-                color: ColorUtils.transparentize(win.inkOn, 0.35)
-                z: 200
+                anchors.bottomMargin: 24 * win.u
+                width: bareText.implicitWidth + 28 * win.u
+                height: bareText.implicitHeight + 12 * win.u
+                radius: height / 2
+                color: ColorUtils.transparentize(win.panelBg, 0.15)
+                z: 210
+                opacity: win.bare && bareHintTimer.running ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 220 } }
+                StyledText {
+                    id: bareText
+                    anchors.centerIn: parent
+                    text: Translation.tr("↓ show the cards  ·  ←/→ move  ·  Enter set")
+                    font.pixelSize: 12 * win.u
+                    color: win.inkOn
+                }
             }
         }
 
@@ -1117,7 +1259,9 @@ PanelWindow {
             focus: true
             Keys.onPressed: event => {
                 const k = event.key;
-                if (k === Qt.Key_Escape) { if (win.filtersOpen) win.filtersOpen = false; else win.close(); }
+                if (k === Qt.Key_Escape) { if (win.bare) win.bare = false; else if (win.filtersOpen) win.filtersOpen = false; else win.close(); }
+                else if (k === Qt.Key_Up || k === Qt.Key_W) win.bare = true;
+                else if (k === Qt.Key_Down) win.bare = false;
                 else if (k === Qt.Key_V && win.remote) win.filtersOpen = !win.filtersOpen;
                 else if (k === Qt.Key_Left || k === Qt.Key_H || k === Qt.Key_A) win.move(-1);
                 else if (k === Qt.Key_Right || k === Qt.Key_L || k === Qt.Key_D) win.move(1);
