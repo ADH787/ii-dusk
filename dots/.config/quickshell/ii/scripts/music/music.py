@@ -66,6 +66,14 @@ def fail(msg):
 
 # ── config and small files ──────────────────────────────────────────────────────────────
 
+async def wait_until(ready):
+    """YouTube refuses a new stream address (403) until the time it names, a few seconds after
+    handing it out. Opening it sooner fails the track."""
+    delay = ready - time.time()
+    if delay > 0:
+        await asyncio.sleep(min(delay + 0.3, 15))
+
+
 def load_config():
     cfg = dict(DEFAULTS)
     try:
@@ -1368,9 +1376,11 @@ class Daemon:
             return hit
         got = self.urls.get(vid)
         if got and time.time() - got[1] < 2700:
+            await wait_until(got[2])
             return got[0]
         proc = await asyncio.create_subprocess_exec(
-            "yt-dlp", "-g", "-f", "bestaudio", "--no-warnings", "--no-playlist", "--ignore-config",
+            "yt-dlp", "-f", "bestaudio", "--no-warnings", "--no-playlist", "--ignore-config",
+            "-O", "%(available_at)s", "-O", "urls",
             f"https://music.youtube.com/watch?v={vid}",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
@@ -1378,11 +1388,17 @@ class Daemon:
         except asyncio.TimeoutError:
             proc.kill()
             raise RuntimeError("YouTube took too long to answer")
-        url = so.decode().strip().splitlines()[0] if so.strip() else ""
+        lines = so.decode().strip().splitlines()
+        url = lines[1] if len(lines) > 1 else ""
         if proc.returncode != 0 or not url:
             err = [l for l in se.decode().splitlines() if l.strip()]
             raise RuntimeError(re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", err[-1]) if err else "Could not resolve the track")
-        self.urls[vid] = (url, time.time())
+        try:
+            ready = float(lines[0])
+        except ValueError:
+            ready = 0.0
+        self.urls[vid] = (url, time.time(), ready)
+        await wait_until(ready)
         return url
 
     async def download(self, vid):
