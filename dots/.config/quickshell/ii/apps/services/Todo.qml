@@ -41,13 +41,9 @@ Singleton {
 
     // ── Dates ───────────────────────────────────────────────────────────
     function _rawDue(item) {
-        if (!item)
+        if (!item || item.hasDate === false)
             return null;
-        if (item.dueDate)
-            return item.dueDate;
-        if (item.hasDate === false)
-            return null;
-        return item.date ?? null;
+        return item.dueDate || item.date || null;
     }
 
     function _dateKey(dateValue) {
@@ -256,7 +252,8 @@ Singleton {
         if (!text)
             return "";
         root._ensureLoaded();
-        const id = root.newLocalId();
+        // The alarm sheet links its alarm to the id it passes in.
+        const id = String(fields?.id || root.newLocalId());
         const item = Object.assign({
             id: id,
             content: text,
@@ -320,7 +317,7 @@ Singleton {
         const value = done === true;
         const patch = { done: value };
         if (value)
-            patch.completedAt = new Date().toISOString();
+            patch.completedAt = Date.now(); // the shell reads it as a number
         next[index] = Object.assign({}, next[index], patch);
         if (!value)
             delete next[index].completedAt;
