@@ -1849,7 +1849,8 @@ Item {
             // belong here, next to a button that tries again.
             Layout.fillWidth: true
             Layout.maximumWidth: root.answerMaximumWidth
-            active: (root.messageData?.errorKind?.length ?? 0) > 0
+            // A refused submission is already a note in the chat, with nothing to retry
+            active: !root.isInterface && (root.messageData?.errorKind?.length ?? 0) > 0
             visible: active
 
             sourceComponent: Rectangle {
@@ -1884,7 +1885,7 @@ Item {
 
                             StyledText {
                                 Layout.fillWidth: true
-                                text: root.messageData?.errorText ?? Translation.tr("The request failed.")
+                                text: root.messageData?.errorText || Translation.tr("The request failed.")
                                 wrapMode: Text.Wrap
                                 font.pixelSize: Appearance.font.pixelSize.small
                                 color: Appearance.m3colors.m3error
@@ -1995,6 +1996,31 @@ Item {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        Loader {
+            Layout.alignment: Qt.AlignHCenter
+            active: (root.messageData?.notice ?? "") === "submission"
+                && ["missing-key", "model-unavailable", "remote-model-blocked"].includes(root.messageData?.errorKind ?? "")
+            visible: active
+
+            sourceComponent: RippleButton {
+                leftPadding: Appearance.rounding.small
+                rightPadding: Appearance.rounding.small
+                topPadding: Appearance.rounding.unsharpenmore
+                bottomPadding: Appearance.rounding.unsharpenmore
+                buttonRadius: Appearance.rounding.full
+                colBackground: Appearance.colors.colSecondaryContainer
+                colBackgroundHover: Appearance.colors.colSecondaryContainerHover
+                colRipple: Appearance.colors.colSecondaryContainerActive
+                onClicked: root.modelPickerRequested()
+
+                contentItem: StyledText {
+                    text: Translation.tr("Choose a model")
+                    font.pixelSize: Appearance.font.pixelSize.smaller
+                    color: Appearance.m3colors.m3onSecondaryContainer
                 }
             }
         }

@@ -260,7 +260,9 @@ Singleton {
         const permission = root.canSubmit(modelId);
         const waitingForKeyring = !!model && model.requires_key && !KeyringStorage.loaded;
         if (!permission.allowed && !waitingForKeyring)
-            return root.rejectSubmission(permission.reason || "unavailable", Translation.tr("This AI model is not ready to receive a message."), permission.recoveryActionIds ?? ["open-models"]);
+            return root.rejectSubmission(permission.reason || "unavailable", permission.reason === "missing-key"
+                ? Translation.tr("No API key is saved for this model. Choose another model, or add its key.")
+                : Translation.tr("This AI model is not ready to receive a message."), permission.recoveryActionIds ?? ["open-models"]);
 
         root.submissionSequence += 1;
         const submissionId = `submission-${Date.now()}-${root.submissionSequence}`;
