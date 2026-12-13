@@ -881,6 +881,10 @@ Scope {
             else root.chosenAllRan = false;
         }
         if (result.ok) {
+            // A turn that chose what plays must not then "resume" what it paused on the way in.
+            if (event.verb === "media" || event.verb === "mediator"
+                    || (event.verb === "music" && !["search", "open"].includes(String(event.args?.[0] ?? ""))))
+                root.mediaPausedByOrb = false;
             root.presentOutcome(result.note, event.source === "model" ? root.fastModelId() : "rules");
             root.fastNotes = root.fastNotes.concat([result.note]);
             root.turnActions = root.turnActions.concat([result.note]);

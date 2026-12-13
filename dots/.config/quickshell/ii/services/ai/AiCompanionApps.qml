@@ -282,8 +282,11 @@ Singleton {
             if (text.length === 0)
                 return { ok: false, note: "Which song?" };
             root.call("music", "open", "search");
-            MusicService.search(text, "songs");
             root.pendingPlay = what === "play" ? { query: text, until: Date.now() + 15000 } : null;
+            MusicService.search(text, "songs");
+            // A search asked before comes back at once, before anything can signal it.
+            if (!MusicService.searching)
+                root.playPending();
             return { ok: true, note: (what === "play" ? "Playing " : "Searching music for ") + root.short(text, 50) };
         }
         return root.open("music", what);
@@ -292,21 +295,23 @@ Singleton {
     // The search results are a separate process from the player, so the play waits for them.
     property Connections musicWatch: Connections {
         target: MusicService
-        function onSearchItemsChanged() {
-            const pending = root.pendingPlay;
-            if (pending === null || Date.now() > pending.until)
-                return;
-            if (String(MusicService.searchQuery ?? "").toLowerCase() !== String(pending.query).toLowerCase())
-                return;
-            const song = Array.from(MusicService.searchItems ?? []).find(item => item && item.kind === "song");
-            root.pendingPlay = null;
-            if (!song) {
-                root.setNote("No song matched " + root.short(pending.query, 40));
-                return;
-            }
-            MusicService.playOne(song);
-            root.setNote("Playing " + root.short(song.title ?? pending.query, 60));
+        function onSearchItemsChanged() { root.playPending(); }
+    }
+
+    function playPending(): void {
+        const pending = root.pendingPlay;
+        if (pending === null || Date.now() > pending.until)
+            return;
+        if (String(MusicService.searchQuery ?? "").toLowerCase() !== String(pending.query).toLowerCase())
+            return;
+        const song = Array.from(MusicService.searchItems ?? []).find(item => item && item.kind === "song");
+        root.pendingPlay = null;
+        if (!song) {
+            root.setNote("No song matched " + root.short(pending.query, 40));
+            return;
         }
+        MusicService.playOne(song);
+        root.setNote("Playing " + root.short(song.title ?? pending.query, 60));
     }
     property string lastNote: ""
     property double lastNoteAt: 0
