@@ -49,3 +49,5 @@ pyaxmlparser
 tinytuya
 obsws-python
 openrgb-python
+# Listen Together in the music player
+aiohttp

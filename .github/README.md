@@ -291,6 +291,7 @@ Two projects grew out of this shell and live in their own repositories.
 - **[VietNguyenVN](https://github.com/VietNguyenVN/End4_plus):** zscroll rows layout.
 - **[hyprland-scroll-overview](https://github.com/yayuuu/hyprland-scroll-overview):** zscroll overview plugin by [yayuuu](https://github.com/yayuuu).
 - **[imyash0722](https://github.com/imyash0722/ii-DYNAMiC):** Face ID on the lock screen, desktop audio visualisers, idle resource savings and a search input fix.
+- **[Metrolist](https://github.com/MetrolistGroup/Metrolist):** the Listen Together protocol and [room server](https://github.com/MetrolistGroup/metroserver) the Music app speaks to.
 - **[Quickshell](https://quickshell.org/):** Widget system.
 - **[Hyprland](https://hypr.land/):** Compositor.
 

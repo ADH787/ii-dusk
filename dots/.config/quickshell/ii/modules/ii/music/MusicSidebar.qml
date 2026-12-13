@@ -32,6 +32,10 @@ Item {
         animation: Appearance.animation.elementMove.numberAnimation.createObject(this)
     }
 
+    /// People asking to join and songs suggested, waiting on the host
+    readonly property int waiting: (MusicService.together.requests?.length ?? 0)
+        + (MusicService.together.suggestions?.length ?? 0)
+
     function row(key: string, label: string, icon: string): var {
         return { key: key, label: label, icon: icon, active: root.section === key };
     }
@@ -133,7 +137,9 @@ Item {
                         root.row("home", Translation.tr("Home"), "home"),
                         root.row("search", Translation.tr("Search"), "search"),
                         Object.assign(root.row("queue", Translation.tr("Queue"), "queue_music"),
-                            { badge: !root.collapsed && MusicService.queue.length > 0 ? MusicService.queue.length : null })
+                            { badge: !root.collapsed && MusicService.queue.length > 0 ? MusicService.queue.length : null }),
+                        Object.assign(root.row("together", Translation.tr("Listen together"), "group"),
+                            { badge: !root.collapsed && root.waiting > 0 ? root.waiting : null })
                     ]
                     onRowTriggered: row => root.trigger(row)
                 }

@@ -76,6 +76,8 @@ Rectangle {
                         return Translation.tr("Search");
                     if (root.tab === "queue")
                         return Translation.tr("Queue");
+                    if (root.tab === "together")
+                        return Translation.tr("Listen together");
                     return root.c.librarySections.find(s => s.id === root.c.librarySection)?.label ?? "";
                 }
                 font.family: Appearance.font.family.title

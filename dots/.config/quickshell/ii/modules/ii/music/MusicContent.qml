@@ -23,7 +23,7 @@ FocusScope {
 
     readonly property bool compact: root.width < 700
 
-    readonly property var tabIds: ["home", "search", "library", "queue"]
+    readonly property var tabIds: ["home", "search", "library", "queue", "together"]
     readonly property var librarySections: [
         { id: "favorites", icon: "favorite", label: Translation.tr("Favourites") },
         { id: "artists", icon: "artist", label: Translation.tr("Artists") },
@@ -314,7 +314,8 @@ FocusScope {
                     visible: !root.overlayOpen
                     sourceComponent: root.currentTab === "home" ? homeComponent
                         : root.currentTab === "search" ? searchComponent
-                        : root.currentTab === "library" ? libraryComponent : queueComponent
+                        : root.currentTab === "library" ? libraryComponent
+                        : root.currentTab === "together" ? togetherComponent : queueComponent
                 }
 
                 Loader {
@@ -377,4 +378,5 @@ FocusScope {
     }
     Component { id: libraryComponent; LibraryPage { controller: root } }
     Component { id: queueComponent; QueuePage {} }
+    Component { id: togetherComponent; TogetherPage {} }
 }

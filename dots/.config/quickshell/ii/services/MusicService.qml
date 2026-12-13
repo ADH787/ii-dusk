@@ -123,6 +123,13 @@ Singleton {
     // ── talking to the daemon ──
     property var outbox: []
 
+    /// The Listen Together room, as the player reports it
+    property var together: ({ status: "off" })
+
+    function room(op: string, args = {}): void {
+        root.send(Object.assign({ cmd: "together", op: op }, args));
+    }
+
     function send(msg: var): void {
         if (root.linked) {
             sock.write(JSON.stringify(msg) + "\n");
@@ -202,6 +209,7 @@ Singleton {
         root.repeatMode = s.repeat;
         root.shuffle = s.shuffle;
         root.playerError = s.error ?? "";
+        root.together = s.together ?? ({ status: "off" });
         root.basePosition = s.pos;
         root.baseStamp = Date.now();
         root.position = s.pos;

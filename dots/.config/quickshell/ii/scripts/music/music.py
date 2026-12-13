@@ -859,7 +859,7 @@ def notify(title, body=""):
     """One replaceable toast, so a run of key presses does not stack."""
     try:
         subprocess.Popen(["notify-send", "-a", "Music", "-t", "2500", "-h", "string:x-canonical-private-synchronous:music",
-                          title, body], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                          "--", title, body], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
 
@@ -1224,6 +1224,20 @@ class Daemon:
         self.pos_stamp = time.time()
         self.listening = None      # the track mpv is playing, until its listen is logged
         self.radio_rounds = 0
+        self.room = None           # Listen Together, loaded when first asked for
+
+    def together(self):
+        if self.room is None:
+            import importlib.util  # -I leaves our own folder off sys.path
+            spec = importlib.util.spec_from_file_location("together", Path(__file__).with_name("together.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.room = module.Room(self, DATA / "together.json", notify)
+        return self.room
+
+    def following(self):
+        """True while someone else's room decides what plays."""
+        return self.room is not None and self.room.guest
 
     def close_listen(self, finished=False):
         t, self.listening = self.listening, None
@@ -1248,7 +1262,8 @@ class Daemon:
              "paused": self.paused, "loading": self.loading, "pos": round(self.pos, 2),
              "dur": self.dur or (cur or {}).get("duration", 0), "index": self.index,
              "repeat": self.repeat, "shuffle": self.shuffle, "volume": self.volume,
-             "error": self.error, "track": None}
+             "error": self.error, "track": None,
+             "together": self.room.public() if self.room else {"status": "off"}}
         if cur:
             big = art_file_if_cached(cur.get("art"), 800)
             s["track"] = dict(cur, cover=big, color=art_color(big) if big else "",
@@ -1345,13 +1360,17 @@ class Daemon:
                 reason = msg.get("reason")
                 if reason == "eof":
                     self.close_listen(finished=True)
-                    await self.advance(auto=True)
+                    if self.following():  # the host says what comes next
+                        self.paused, self.loaded_id = True, ""
+                        await self.broadcast(False)
+                    else:
+                        await self.advance(auto=True)
                 elif reason == "error":
                     self.errors_in_a_row += 1
                     self.error = "Could not play this track"
                     self.loading = False
                     await self.broadcast(False)
-                    if self.errors_in_a_row < 3:
+                    if self.errors_in_a_row < 3 and not self.following():
                         await asyncio.sleep(1)
                         await self.advance(auto=True)
 
@@ -1434,7 +1453,7 @@ class Daemon:
         await self.broadcast(True)
 
     # ── playback ──
-    async def play_index(self, i):
+    async def play_index(self, i, paused=False):
         if not 0 <= i < len(self.queue):
             return
         self.index = i
@@ -1459,7 +1478,7 @@ class Daemon:
         title = f"{track['artist']} - {track['title']}" if track.get("artist") else track["title"]
         self.send(["set_property", "force-media-title", title])
         self.send(["loadfile", source, "replace"])
-        self.send(["set_property", "pause", False])
+        self.send(["set_property", "pause", paused])
         self.loaded_id = track["id"]
         self.listening = track
         self.last_active = time.time()
@@ -1468,7 +1487,7 @@ class Daemon:
         nxt = self.peek_next()
         if nxt:
             asyncio.ensure_future(self.warm(nxt))
-        if self.index >= len(self.queue) - 3 and self.cfg["autoplay_radio"]:
+        if self.index >= len(self.queue) - 3 and self.cfg["autoplay_radio"] and not self.following():
             asyncio.ensure_future(self.extend_radio(track["id"]))
 
     async def warm(self, track):
@@ -1535,11 +1554,24 @@ class Daemon:
         await self.broadcast(False)
 
     # ── commands from clients ──
+    def seek_to(self, pos):
+        self.send(["seek", pos, "absolute"])
+        self.pos = pos
+        self.pos_stamp = time.time()
+        if self.mpris:
+            self.mpris.seeked(self.pos)
+
     async def handle(self, msg):
         cmd = msg.get("cmd")
         self.last_active = time.time()
         if cmd == "state":
             return self.snapshot()
+        if cmd == "together":
+            return await self.together().command(msg)
+        if self.following():
+            reply = await self.room.intercept(msg)
+            if reply is not None:
+                return reply
         if cmd == "play":
             tracks = msg.get("tracks") or ([msg["track"]] if msg.get("track") else [])
             if not tracks:
@@ -1568,11 +1600,7 @@ class Daemon:
             else:
                 await self.advance(step=-1)
         elif cmd == "seek":
-            self.send(["seek", float(msg.get("pos", 0)), "absolute"])
-            self.pos = float(msg.get("pos", 0))
-            self.pos_stamp = time.time()
-            if self.mpris:
-                self.mpris.seeked(self.pos)
+            self.seek_to(float(msg.get("pos", 0)))
         elif cmd == "volume":
             self.volume = max(0, min(100, int(msg.get("volume", self.volume))))
             self.send(["set_property", "volume", self.volume])
@@ -1640,6 +1668,8 @@ class Daemon:
             self.send(["stop"])
             self.paused, self.loaded_id, self.pos = True, "", 0.0
         elif cmd == "quit":
+            if self.room and self.room.active:
+                await self.room.leave()
             self.save()
             os._exit(0)
         await self.broadcast(True)
@@ -1677,7 +1707,8 @@ class Daemon:
             if self.dirty:
                 self.dirty = False
                 self.save()
-            if self.paused and not self.subs and time.time() - self.last_active > 600:
+            busy = self.room is not None and self.room.active
+            if self.paused and not busy and not self.subs and time.time() - self.last_active > 600:
                 self.save()
                 os._exit(0)
 

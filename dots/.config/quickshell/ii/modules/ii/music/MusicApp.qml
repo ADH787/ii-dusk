@@ -18,7 +18,7 @@ import qs.modules.common.widgets
 Scope {
     id: root
 
-    readonly property var tabIds: ["home", "search", "library", "queue"]
+    readonly property var tabIds: ["home", "search", "library", "queue", "together"]
 
     function requestOpen(tab = ""): void {
         GlobalStates.openMusicApp(root.tabIds.includes(tab) ? tab : "");
