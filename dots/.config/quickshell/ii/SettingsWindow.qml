@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Widgets
 import qs.services
 import qs.modules.common
@@ -18,6 +19,7 @@ Item {
     LayoutMirroring.enabled: Translation.isRtl
     LayoutMirroring.childrenInherit: true
     id: root
+    // The window from apps/settingsApp/settings.qml, mapped before this was built.
     required property FloatingWindow hostWindow
     property bool _destroying: false
     property real contentPadding: 8
@@ -604,6 +606,108 @@ Item {
     // Whether pages should be built: hidden-while-open (a screenshot) must
     // not stop the page that is coming in.
     readonly property bool pageWanted: GlobalStates.settingsOpen && !GlobalStates.settingsSuspendedForScreenshot
+
+    // The window is already on screen, empty, when this is built
+    // (apps/settingsApp/settings.qml). Sidebar and first page appear together
+    // and at once: a rebuilt group list lands group by group, and fading the
+    // page in after Hyprland's own open animation only made it arrive later.
+    // A page that waits on something else (the search index) does not hold
+    // the sidebar back for long.
+    property bool contentRevealed: false
+    readonly property bool firstContentBuilt: pageLoader.failed
+        || (pageLoader.current && pageLoader.status === Loader.Ready)
+    onFirstContentBuiltChanged: if (root.firstContentBuilt) root.revealContent()
+    opacity: root.contentRevealed ? 1 : 0
+
+    Timer {
+        running: !root.contentRevealed
+        interval: 300
+        onTriggered: root.revealContent()
+    }
+
+    // Not before the palette lands. Shown on Appearance's built-in greys, the page
+    // flashed grey, and that grey was saved as the colour the next window opens with.
+    property bool _themeWaitOver: false
+
+    Timer {
+        id: themeWait
+        interval: 400
+        onTriggered: {
+            root._themeWaitOver = true;
+            root.revealContent();
+        }
+    }
+
+    Connections {
+        target: MaterialThemeLoader
+        function onPaletteAppliedChanged() {
+            if (MaterialThemeLoader.paletteApplied && themeWait.running) {
+                themeWait.stop();
+                root.revealContent();
+            }
+        }
+    }
+
+    function revealContent() {
+        if (root.contentRevealed)
+            return;
+        if (!MaterialThemeLoader.paletteApplied && !root._themeWaitOver) {
+            if (!themeWait.running)
+                themeWait.start();
+            return;
+        }
+        root.contentRevealed = true;
+        root.hostWindow.contentShown = true;
+        root.writeWindowStyle(root.hostWindow.placeholder.snapshot);
+        if (root.currentPage === 0 && !root.hostWindow.deepLinked)
+            snapshotTimer.start();
+    }
+
+    function writeWindowStyle(snapshot) {
+        const style = JSON.stringify({
+            color: String(Appearance.colors.colLayer0),
+            border: String(Appearance.colors.colLayer0Border),
+            radius: Appearance.windowRounding,
+            // The palette these colours came from: settings.qml falls back to the
+            // current one when it differs.
+            colors: root.hostWindow.colorsDigest,
+            snapshot: snapshot
+        });
+        if (style !== root.hostWindow.placeholderStyle)
+            placeholderStyleFile.setText(style);
+    }
+
+    // What settings.qml shows of the first page while the next window builds.
+    // Taken once per open, after the page's images are in, and only of what a
+    // plain open shows: the first page at the top, no sub-page.
+    Timer {
+        id: snapshotTimer
+        interval: 1500
+        onTriggered: {
+            const page = pageLoader.item;
+            if (root.currentPage !== 0 || !root.hostWindow.visible || !page || !sidebarV2.atTop
+                    || (page.contentY ?? 0) !== 0 || String(page.activeSubPage ?? "") !== "")
+                return;
+            const snapshot = {
+                width: root.hostWindow.width,
+                height: root.hostWindow.height,
+                colors: root.hostWindow.colorsDigest
+            };
+            root.grabToImage(result => {
+                if (result.saveToFile(root.hostWindow.snapshotPath))
+                    root.writeWindowStyle(snapshot);
+            });
+        }
+    }
+
+    // What settings.qml paints in the empty window next time, so the window
+    // is the right colour before the theme is loaded.
+    FileView {
+        id: placeholderStyleFile
+        path: root.hostWindow.placeholderStylePath
+        blockLoading: false
+        printErrors: false
+    }
 
     Connections {
         target: GlobalStates

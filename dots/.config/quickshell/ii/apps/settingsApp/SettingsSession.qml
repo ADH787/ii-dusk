@@ -1,4 +1,4 @@
-// settings.qml builds this session before showing the window. The sidebar
+// settings.qml builds this session into the window it has already mapped. The sidebar
 // and search are usable independently of the initial page.
 // Closing the window flushes pending Config/Persistent writes and exits the
 // process so 100% of its RAM is reclaimed by the OS and qs -c ii retains 0 MB.

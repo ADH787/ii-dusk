@@ -39,6 +39,7 @@ import qs.modules.common.widgets
  */
 Item {
     id: sidebarRoot
+    readonly property bool atTop: pagesScrollView.atYBeginning
 
     // ── Public API ─────────────────────────────────────────────────────────
     // Array of group objects – provided by the parent (settings.qml)
