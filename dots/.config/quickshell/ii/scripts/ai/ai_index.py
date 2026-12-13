@@ -29,6 +29,8 @@ Output (one JSON object on stdout):
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
