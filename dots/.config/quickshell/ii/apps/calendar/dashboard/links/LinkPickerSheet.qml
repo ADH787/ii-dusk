@@ -78,7 +78,9 @@ SheetFrame {
         if (sheet.typeFilter.length === 0)
             sheet.typeFilter = "all";
         debounce.restart();
-        Qt.callLater(() => searchInput.forceActiveFocus());
+        // In search mode this field is hidden and the top bar's keeps the focus
+        if (!sheet.searching || sheet.host.compactSearch)
+            Qt.callLater(() => searchInput.forceActiveFocus());
     }
 
     Timer {

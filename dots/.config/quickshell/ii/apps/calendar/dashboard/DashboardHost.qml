@@ -518,6 +518,9 @@ FocusScope {
             return;
         }
         host.openLinkPicker({ mode: "search", query: text });
+        // Opening the panel takes focus; typing continues in the top bar
+        if (!host.compactSearch)
+            topBar.searchField.forceActiveFocus();
     }
 
     // ── Tree ────────────────────────────────────────────────────────────
