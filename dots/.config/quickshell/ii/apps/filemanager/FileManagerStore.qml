@@ -2349,6 +2349,9 @@ QtObject {
             store.pendingRevealPath = target;
             store.pendingOpenDetails = openDetails;
             tabs = [store._makeTab(store._parentOfPath(target))];
+        } else if (/^ii-workspace:\/\/[a-zA-Z0-9_-]+$/.test(initial)) {
+            store.wsSel = initial.slice("ii-workspace://".length);
+            tabs = [store._makeTab("workspaces")];
         } else if (initial) {
             tabs = [store._makeTab(store.normalizePath(initial))];
         } else if (store.startupBehavior === "restore") {

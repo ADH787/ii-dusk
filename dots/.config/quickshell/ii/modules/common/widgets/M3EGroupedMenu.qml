@@ -25,6 +25,9 @@ Item {
     property real anchorY: 0
     property string align: "left"     // "left" | "right"
     property real menuWidth: 240
+    // The group surface. Hosts that open the menu over a surface of the same
+    // colour (a side sheet on surfaceContainerHigh) raise it one step.
+    property color surfaceColor: Appearance.m3colors.m3surfaceContainerHigh
     property real subWidth: 240
     property var groups: []           // array of arrays: [[{ icon, themeIcon, label, shortcut, checked, danger, disabled, onClick, submenu }]]
     property var subGroups: []
@@ -95,6 +98,7 @@ Item {
         property real maxHeight: 0
         property string openLabel: ""
         property bool mirrored: false
+        property color surfaceColor: Appearance.m3colors.m3surfaceContainerHigh
         readonly property bool hasIcons: column.groups.some(g => g.some(r => String(r.icon ?? "").length > 0 || !!r.checked))
 
         signal rowEntered(var row, Item item)
@@ -136,7 +140,7 @@ Item {
 
                     width: stack.width
                     height: groupCol.implicitHeight + 12
-                    color: Appearance.m3colors.m3surfaceContainerHigh
+                    color: column.surfaceColor
                     topLeftRadius: isFirst ? rOuter : rInner
                     topRightRadius: isFirst ? rOuter : rInner
                     bottomLeftRadius: isLast ? rOuter : rInner
@@ -327,6 +331,7 @@ Item {
 
             MenuColumn {
                 id: menuCol
+                surfaceColor: root.surfaceColor
                 x: overlay.clampedX
                 y: Math.max(12, Math.min(root.anchorY, overlay.height - height - 12))
                 width: root.menuWidth
@@ -381,6 +386,7 @@ Item {
 
             MenuColumn {
                 id: subCol
+                surfaceColor: root.surfaceColor
                 readonly property real after: menuCol.x + menuCol.width + 4
                 readonly property real before: menuCol.x - width - 4
                 readonly property bool fitsAfter: after + width <= overlay.width - 8

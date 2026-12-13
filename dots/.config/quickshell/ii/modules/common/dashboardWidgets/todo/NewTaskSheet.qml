@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell.Io
 import QtQuick.Layouts
 import qs
 import qs.modules.common
@@ -126,6 +127,37 @@ Item {
     // -- form state --
     property var editTask: null
     readonly property bool editing: root.editTask !== null
+    property var dashboard: ({})
+    readonly property var spaces: (root.dashboard.spaces ?? []).filter(space => !space.archived)
+    readonly property var boards: root.dashboard.boards ?? []
+    readonly property var previous: root.dashboard.taskMeta?.[root.editTask?.id] ?? {}
+    property string spaceId: root.previous.spaceId ?? ""
+    property string boardId: root.previous.boardId ?? ""
+
+    FileView {
+        id: studyFile
+        path: Directories.studyPath
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                root.dashboard = JSON.parse(studyFile.text());
+            } catch (e) {
+                root.dashboard = {};
+            }
+        }
+    }
+
+    function dashboardChanges() {
+        const patch = {};
+        if (root.spaceId !== (root.previous.spaceId ?? ""))
+            patch.spaceId = root.spaceId;
+        if (root.boardId !== (root.previous.boardId ?? ""))
+            patch.boardId = root.boardId;
+        return Object.keys(patch).length ? patch : null;
+    }
+
     property string openedProvider: ""
     property bool formHasDate: false
     property date formDate: new Date()
@@ -193,6 +225,7 @@ Item {
                 root.saveError = Translation.tr("This task could not be saved.");
                 return;
             }
+            Todo.assignDashboard(root.editTask.id, root.dashboardChanges());
             const updated = Object.assign({}, root.editTask, changes);
             if (root.formAlarmTime.length > 0)
                 AlarmService.setAlarmForTask(updated, root.formAlarmTime, alarmDay);
@@ -204,7 +237,7 @@ Item {
                 "id": "local-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)
             }, changes);
             // Keep the form (and skip the alarm) when nothing was stored.
-            if (!Todo.addItem(task)) {
+            if (!Todo.addItem(task, root.dashboardChanges())) {
                 root.saveError = Translation.tr("%1 did not take the task. Try again in a moment.").arg(Todo.providerName);
                 return;
             }
@@ -535,6 +568,44 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                                 text: Translation.tr("What needs doing?")
                                 color: Appearance.colors.colOnLayer1Inactive
+                            }
+                        }
+                    }
+                }
+            }
+
+            Repeater {
+                model: [
+                    { title: Translation.tr("Space"), items: root.spaces, board: false },
+                    { title: Translation.tr("Board"), items: root.boards, board: true }
+                ]
+
+                ColumnLayout {
+                    id: group
+                    required property var modelData
+                    Layout.fillWidth: true
+                    visible: group.modelData.items.length > 0
+                    spacing: 6
+
+                    FormCaption { text: group.modelData.title }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: [{ id: "", name: Translation.tr("None") }].concat(group.modelData.items)
+                            OptionChip {
+                                required property var modelData
+                                label: modelData.name
+                                selected: modelData.id === (group.modelData.board ? root.boardId : root.spaceId)
+                                onTriggered: {
+                                    if (group.modelData.board) {
+                                        root.boardId = modelData.id;
+                                        if (modelData.spaceId && !root.spaceId)
+                                            root.spaceId = modelData.spaceId;
+                                    } else {
+                                        root.spaceId = modelData.id;
+                                    }
+                                }
                             }
                         }
                     }
