@@ -80,9 +80,11 @@ ContentPage {
                 text: Translation.tr("Style & Appearance")
             }
 
-            ConfigSelectionArray {
+            ContentSubsectionLabel {
                 text: Translation.tr("Visualizer Style")
-                icon: "style"
+            }
+
+            ConfigSelectionArray {
                 currentValue: root.configEntry.style ?? "bars"
                 onSelected: newValue => {
                     Config.options.background.widgets.visualizer.style = newValue;
@@ -116,9 +118,11 @@ ContentPage {
                 ]
             }
 
-            ConfigSelectionArray {
+            ContentSubsectionLabel {
                 text: Translation.tr("Colors")
-                icon: "palette"
+            }
+
+            ConfigSelectionArray {
                 enabled: (root.configEntry.style ?? "bars") !== "bars"
                 currentValue: root.configEntry.colorSource ?? "theme"
                 onSelected: newValue => {
