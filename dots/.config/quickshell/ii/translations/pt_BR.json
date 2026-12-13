@@ -16872,5 +16872,6 @@
     "Alt+Tab is already bound in Hyprland": "Alt+Tab já está em uso no Hyprland",
     "Drawings reappear when you reopen Live Draw": "Os desenhos reaparecem ao reabrir o desenho na tela",
     "Set up the Hyprglass plugin and choose which apps use it": "Configure o plugin Hyprglass e escolha os apps que vão usá-lo",
-    "Frost %1 · Refraction %2": "Fosco %1 · Refração %2"
+    "Frost %1 · Refraction %2": "Fosco %1 · Refração %2",
+    "Search by city or timezone": "Buscar por cidade ou fuso horário"
 }

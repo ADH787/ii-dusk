@@ -40,19 +40,9 @@ Singleton {
     function openSettingsPage(pageId, subPageId, sectionId): void {
         const targetSubPage = subPageId || "";
         const targetSection = sectionId || "";
-        if (!pageId || pageId === "") {
-            root.settingsPendingPageName = "";
-            root.settingsPendingSubPage = targetSubPage;
-            root.settingsPendingSection = targetSection;
-            root.settingsNavigationRequest += 1;
-            root.settingsOpen = true;
-            return;
-        }
-
-        if (SettingsPageRegistry.pageIndexById(pageId) < 0)
-            return;
-
-        root.settingsPendingPageName = pageId;
+        // SettingsWindow resolves legacy component names and falls back to
+        // the default page for obsolete links. Always finish opening.
+        root.settingsPendingPageName = pageId || "";
         root.settingsPendingSubPage = targetSubPage;
         root.settingsPendingSection = targetSection;
         root.settingsNavigationRequest += 1;
@@ -134,6 +124,12 @@ Singleton {
     function editHistoryEndBatch() {}
     function editUndo() {}
     function editRedo() {}
+
+    function requestBarPlacement(bottom: bool, vertical: bool): bool {
+        // The live bar is in the shell process. Let ShellModePolicy save the
+        // placement through Config, which the shell watches for changes.
+        return false;
+    }
 
     function openEditMode(): void {
         root._shellIpc(["editMode", "open"]);

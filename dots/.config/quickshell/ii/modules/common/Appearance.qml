@@ -607,7 +607,7 @@ Singleton {
         // compositor blur would hit only the pixels above ignore_alpha and carve
         // sharp holes into it. So blur follows the design that is selected.
         script += "hl.layer_rule({ name = 'ii:appearance:media-mode', match = { namespace = 'quickshell:mediaMode' }, blur = " + (root.mediaModeImmersive ? "false" : "true") + " }) ";
-        script += "hl.layer_rule({ name = 'ii:appearance:corners', match = { namespace = 'quickshell:screenCorners' }, order = 10 }) ";
+        script += "hl.layer_rule({ name = 'ii:appearance:corners', match = { namespace = 'quickshell:screenCorners' }, order = 10, animation = 'fade' }) ";
         // The empty-scratchpad placeholder is a full-screen layer whose dim (30%) sits below the
         // blanket quickshell.* threshold, so it was never blurred: blur everything under it.
         script += "hl.layer_rule({ name = 'ii:appearance:scratchpad-empty', match = { namespace = 'quickshell:scratchpad_empty_overlay' }, blur = true, ignore_alpha = 0.0 }) ";
