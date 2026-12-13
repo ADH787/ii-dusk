@@ -238,15 +238,25 @@ Scope {
         else listenTimer.restart();
     }
 
-    // Music is paused while you talk to the orb, like dictation does, and comes back once the whole
-    // turn (the reply too) is over. Only music this paused is resumed, never one you paused yourself.
+    // Music on speakers is paused while you talk to the orb, and comes back once the whole turn (the
+    // reply too) is over. In headphones it never reaches the microphone, so it plays on. Only music
+    // this paused is resumed, never one you paused yourself.
     property bool mediaPausedByOrb: false
     function pauseMediaForTurn() {
         if (Config.options.ai.voice.pauseMedia === false || root.mediaPausedByOrb) return;
-        if (MprisController.activePlayer && MprisController.isPlaying) {
-            MprisController.togglePlaying();
-            root.mediaPausedByOrb = true;
-            mediaResume.restart();
+        if (MprisController.activePlayer && MprisController.isPlaying) outputCheck.running = true;
+    }
+    Process {
+        id: outputCheck
+        command: ["python3", "-I", Directories.scriptPath + "/audio/private-output.py"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text.trim() === "private" || root.mediaPausedByOrb
+                        || !MprisController.activePlayer || !MprisController.isPlaying) return;
+                MprisController.togglePlaying();
+                root.mediaPausedByOrb = true;
+                mediaResume.restart();
+            }
         }
     }
     Timer {

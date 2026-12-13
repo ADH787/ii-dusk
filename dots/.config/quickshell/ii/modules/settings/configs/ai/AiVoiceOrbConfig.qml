@@ -771,7 +771,7 @@ Item {
             }
             ConfigSwitch {
                 buttonIcon: "music_off"
-                text: Translation.tr("Pause the music while I talk to the orb")
+                text: Translation.tr("Pause music on speakers while I talk to the orb")
                 checked: Config.options.ai.voice.pauseMedia
                 onCheckedChanged: Config.options.ai.voice.pauseMedia = checked
             }

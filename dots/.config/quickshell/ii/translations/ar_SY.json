@@ -19678,7 +19678,7 @@
   "Open shell panels": "فتح لوحات الواجهة",
   "Opening apps": "فتح التطبيقات",
   "Pause between sentences (ms)": "الوقفة بين الجمل (ملّي ثانية)",
-  "Pause the music while I talk to the orb": "إيقاف الموسيقى مؤقتًا أثناء حديثي مع الكرة",
+  "Pause music on speakers while I talk to the orb": "إيقاف الموسيقى على مكبرات الصوت مؤقتًا أثناء حديثي مع الكرة",
   "Plain questions go to this model with a short-answer prompt, usually 2 to 5 s. Anything that sounds like desktop work, and anything it cannot answer, goes to the desktop-tasks model.": "تذهب الأسئلة البسيطة إلى هذا النموذج بموجّه للإجابات القصيرة، وعادة تستغرق من ثانيتين إلى 5 ثوانٍ. أما كل ما يبدو عملًا على سطح المكتب، وكل ما لا يستطيع الإجابة عنه، فيذهب إلى نموذج مهام سطح المكتب.",
   "Quick answers": "الإجابات السريعة",
   "Quick model context: %1": "سياق النموذج السريع: %1",
