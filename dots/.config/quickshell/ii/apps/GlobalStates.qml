@@ -38,6 +38,9 @@ Singleton {
     property bool settingsOpen: false
     property bool usageOpen: false
     property bool vitalsAppOpen: false
+    property string vitalsAppPendingPage: ""
+    property bool weatherAppOpen: false
+    property string weatherAppPendingPage: ""
     property bool wallpaperSelectorOpen: false
     property bool desktopMenuOpen: false
     // Read by the shared file helper bridge; the File Manager app keeps it running itself
@@ -64,4 +67,18 @@ Singleton {
     function editHistoryEndBatch() {}
     function editUndo() {}
     function editRedo() {}
+
+    function openSettingsPage(pageId, subPageId = "", sectionId = ""): void {
+        const page = String(pageId ?? "").trim();
+        const sub = String(subPageId ?? "").trim();
+        const sec = String(sectionId ?? "").trim();
+        if (sub.length > 0)
+            Quickshell.execDetached(["qs", "-c", "ii", "ipc", "call", "settings", "openSubPage", page, sub]);
+        else if (sec.length > 0)
+            Quickshell.execDetached(["qs", "-c", "ii", "ipc", "call", "settings", "openSection", page, sec]);
+        else if (page.length > 0)
+            Quickshell.execDetached(["qs", "-c", "ii", "ipc", "call", "settings", "openPage", page]);
+        else
+            Quickshell.execDetached(["qs", "-c", "ii", "ipc", "call", "settings", "open"]);
+    }
 }

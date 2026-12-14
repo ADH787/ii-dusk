@@ -111,6 +111,8 @@ Singleton {
                 root.clipSeconds = 0;
                 root.clipField = "";
                 root.clipItemName = "";
+                actionProc.lastItem = null;
+                actionProc.lastField = "";
             }
         }
     }
@@ -619,6 +621,8 @@ Singleton {
                 root.clipSeconds = Number(payload.clear ?? 0);
                 root.clipStartedAt = root.clipSeconds > 0 ? Date.now() : 0;
                 root.clipRemaining = root.clipSeconds;
+                if (root.clipActive)
+                    clipTicker.restart();
                 break;
             }
         }

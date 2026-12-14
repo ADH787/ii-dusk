@@ -303,6 +303,7 @@ StyledPopup {
 
         // The way into the full forecast, from every bar widget that shows this popup
         RippleButton {
+            visible: Config.options.weatherApp?.enable ?? true
             Layout.fillWidth: true
             implicitHeight: 44
             buttonRadius: height / 2

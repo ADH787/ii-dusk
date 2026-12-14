@@ -533,12 +533,18 @@ Singleton {
 
     /// The System Health window (Ctrl+Super+H), built on demand like the clock app.
     property bool healthAppOpen: false
+    onHealthAppOpenChanged: {
+        if (healthAppOpen && !(Config.options?.health?.enable ?? true))
+            healthAppOpen = false;
+    }
     /// A tab the health app should land on when it opens, consumed on arrival.
     property string healthAppPendingTab: ""
     /// A finding the health app should open in its sheet on arrival ("unit:user:x.service").
     property string healthAppPendingFinding: ""
 
     function openHealthApp(tab = "", findingId = ""): void {
+        if (!(Config.options?.health?.enable ?? true))
+            return;
         root.healthAppPendingTab = String(tab ?? "");
         root.healthAppPendingFinding = String(findingId ?? "");
         root.healthAppOpen = true;
@@ -754,14 +760,40 @@ Singleton {
         Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/filemanager.qml"), "ipc", "call", "filemanager", "quit"]);
     }
 
-    /// The ii Vitals window (Super+H), built on demand like the clock app.
+    /// Standalone ii Vitals app (apps/vitals.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS while VitalsService keeps syncing in the shell.
     property bool vitalsAppOpen: false
-    /// A page the vitals app should land on when it opens, consumed on arrival.
     property string vitalsAppPendingPage: ""
 
     function openVitalsApp(page = ""): void {
-        root.vitalsAppPendingPage = String(page ?? "");
-        root.vitalsAppOpen = true;
+        if (!(Config.options?.vitals?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/vitals.qml");
+        const cleanPage = String(page ?? "").trim();
+        const floating = Config.options?.vitals?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center] env II_VITALS_INITIAL_PAGE=$PAGE qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center] env II_VITALS_INITIAL_PAGE=$PAGE qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_VITALS_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_VITALS_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; PAGE=\"$2\"; qs -p \"$ENTRY\" ipc call vitals open \"$PAGE\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanPage
+        ]);
+    }
+
+    function closeVitalsApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/vitals.qml"), "ipc", "call", "vitals", "quit"]);
+    }
+
+    function toggleVitalsApp(): void {
+        if (!(Config.options?.vitals?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/vitals.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call vitals quit >/dev/null 2>&1 || qs -c ii ipc call vitals open >/dev/null 2>&1",
+            "--", entry
+        ]);
     }
 
     property bool mediaControlsOpen: false
@@ -2921,6 +2953,14 @@ Singleton {
             return root.islandOwnsBattery ? "true" : "false";
         }
 
+        function openHealth(tab: string): void {
+            root.openHealthApp(tab || "");
+        }
+
+        function openVitals(page: string): void {
+            root.openVitalsApp(page || "");
+        }
+
     }
     IpcHandler {
         target: "welcome"
@@ -3035,6 +3075,127 @@ Singleton {
         name: "clockClose"
         description: "Closes the standalone Clock app"
         onPressed: root.closeClockApp()
+    }
+
+    IpcHandler {
+        target: "vitals"
+
+        function open(): void {
+            root.openVitalsApp("");
+        }
+
+        function openPage(page: string): void {
+            root.openVitalsApp(String(page ?? ""));
+        }
+
+        function close(): void {
+            root.closeVitalsApp();
+        }
+
+        function quit(): void {
+            root.closeVitalsApp();
+        }
+
+        function toggle(): void {
+            root.toggleVitalsApp();
+        }
+
+        function syncNow(): void {
+            if (Config.options?.iiTools?.vitals?.enable ?? false)
+                VitalsService.syncNow();
+        }
+
+        function setStepsFrom(v: string): void {
+            VitalsService.setStepsFrom(String(v ?? ""));
+        }
+
+        function setRetention(days: int): void {
+            VitalsService.setRetention(days);
+        }
+
+        function deleteLocalCopy(): void {
+            VitalsService.deleteLocalCopy();
+        }
+
+        function requestRoute(id: string): void {
+            const clean = String(id ?? "").trim();
+            if (clean.length > 0 && (Config.options?.iiTools?.vitals?.enable ?? false))
+                VitalsService.route(clean);
+        }
+
+        function setConfig(path: string, valueJson: string): void {
+            if (!Config.ready)
+                return;
+            let val;
+            try {
+                val = JSON.parse(valueJson);
+            } catch (e) {
+                return;
+            }
+            const clean = String(path ?? "").trim();
+            if (clean === "iiTools.vitals.enable" && Config.options?.iiTools?.vitals)
+                Config.options.iiTools.vitals.enable = Boolean(val);
+            else if (clean === "vitals.bedtime.enable" && Config.options?.vitals?.bedtime)
+                Config.options.vitals.bedtime.enable = Boolean(val);
+            else if (clean === "vitals.assistant.enable" && Config.options?.vitals?.assistant)
+                Config.options.vitals.assistant.enable = Boolean(val);
+            else if (clean === "vitals.stepsFrom" && Config.options?.vitals)
+                VitalsService.setStepsFrom(String(val ?? ""));
+            else if (clean === "vitals.retentionDays" && Config.options?.vitals)
+                VitalsService.setRetention(Number(val) || 0);
+        }
+
+        function setState(key: string, valueJson: string): void {
+            const clean = String(key ?? "").trim();
+            if (!clean || !Persistent.ready || !Persistent.states.vitalsApp)
+                return;
+            let val;
+            try {
+                val = JSON.parse(valueJson);
+            } catch (e) {
+                return;
+            }
+            if (clean === "page")
+                Persistent.states.vitalsApp.page = String(val ?? "today");
+            else if (clean === "railExpanded")
+                Persistent.states.vitalsApp.railExpanded = Boolean(val);
+        }
+
+        function status(): string {
+            const phoneConnected = IiLinkService.phoneConnected;
+            const hasPeers = IiLinkService.hasPeers;
+            const enabled = Config.options?.iiTools?.vitals?.enable ?? false;
+            if (!enabled) {
+                return JSON.stringify({
+                    linked: false,
+                    phoneConnected: phoneConnected,
+                    hasPeers: hasPeers,
+                    syncing: false,
+                    progress: 0,
+                    lastError: ""
+                });
+            }
+            return JSON.stringify({
+                linked: VitalsService.linked,
+                phoneConnected: phoneConnected,
+                hasPeers: hasPeers,
+                syncing: VitalsService.syncing,
+                progress: VitalsService.progress,
+                lastError: VitalsService.lastError
+            });
+        }
+    }
+
+    GlobalShortcut {
+        name: "vitalsOpen"
+        description: "Opens the standalone ii Vitals app"
+        onPressed: root.openVitalsApp("")
+    }
+
+    GlobalShortcut {
+        name: "vitalsToggle"
+        description: "Toggles the standalone ii Vitals app"
+        onPressed: root.toggleVitalsApp()
     }
 
     IpcHandler {

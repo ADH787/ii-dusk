@@ -23,7 +23,12 @@ Item {
     property real subtitleOpacity: 1
     default property alias actions: actionRow.data
 
+    /// For apps with no toggle on their sidebar (upstream's Vitals and Weather).
+    property bool showRailToggle: false
+    property bool railExpanded: true
+
     signal backRequested()
+    signal railToggled()
     signal closeRequested()
 
     implicitHeight: ClockStyle.topBarHeight
@@ -49,6 +54,13 @@ Item {
             symbol: "arrow_back"
             tooltip: Translation.tr("Back")
             onClicked: root.backRequested()
+        }
+
+        ClockIconButton {
+            visible: root.showRailToggle && !root.showBack
+            symbol: root.railExpanded ? "menu_open" : "menu"
+            tooltip: root.railExpanded ? Translation.tr("Collapse") : Translation.tr("Expand")
+            onClicked: root.railToggled()
         }
 
         ColumnLayout {

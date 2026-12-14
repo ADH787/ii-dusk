@@ -8220,6 +8220,7 @@ Singleton {
              */
             property JsonObject weatherApp: JsonObject {
                 property bool enable: true
+                property bool openFloating: true // upstream's standalone apps/weather.qml
                 property string startTab: "overview" // "overview" | "hourly" | "daily" | "charts" | "details"
             }
 
@@ -8433,6 +8434,8 @@ Singleton {
              * `iiTools.vitals.enable` is on and kept in ~/.local/state/quickshell/user/vitals.
              */
             property JsonObject vitals: JsonObject {
+                property bool enable: true
+                property bool openFloating: true
                 // Where steps come from: "auto" (Samsung, else Health Connect's top app),
                 // "health" (Health Connect's top app) or "phone" (the phone's own counter).
                 property string stepsFrom: "auto"

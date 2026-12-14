@@ -58,8 +58,9 @@ Item {
     readonly property bool shellTranslucent: Appearance.shellTransparent
 
     // Decided once, when the tile is made: bound to itemIndex it would drop back to false as a
-    // delete moved a later tile into the first 24, leaving it covered with no timer to lift it
-    property bool _entered: false
+    // delete moved a later tile up, leaving it covered with no timer to lift it
+    property bool _entered: FileManagerStyle.reducedMotion
+    property bool _animateEntry: false
     property bool _pooled: false
 
     GridView.onPooled: {
@@ -72,15 +73,23 @@ Item {
     }
 
     Component.onCompleted: {
-        if (FileManagerStyle.reducedMotion || root.itemIndex >= 24)
+        // Every tile that fits the view rises, not a fixed number of them: the
+        // column count follows the window and tile size. Decided once, so a
+        // resize cannot put the veil back.
+        const view = root.GridView.view;
+        const onScreen = view ? Math.floor(view.width / view.cellWidth) * Math.ceil(view.height / view.cellHeight) : 0;
+        if (root._entered || root.itemIndex >= onScreen) {
             root._entered = true;
-        else
-            riseTimer.start();
+            return;
+        }
+        // Long grids share the same total stagger instead of dragging on.
+        riseTimer.interval = Math.max(1, root.itemIndex * Math.min(18, 432 / onScreen));
+        root._animateEntry = true;
+        riseTimer.start();
     }
 
     Timer {
         id: riseTimer
-        interval: Math.max(1, Math.min(root.itemIndex, 24) * 18)
         repeat: false
         onTriggered: root._entered = true
     }
@@ -96,7 +105,7 @@ Item {
         transform: Translate {
             y: root._entered ? 0 : 16
             Behavior on y {
-                enabled: !FileManagerStyle.reducedMotion && root.itemIndex < 24
+                enabled: root._animateEntry
                 NumberAnimation {
                     duration: 420
                     easing.type: Easing.BezierSpline
@@ -116,7 +125,7 @@ Item {
             z: 60
 
             Behavior on opacity {
-                enabled: !FileManagerStyle.reducedMotion && root.itemIndex < 24
+                enabled: root._animateEntry
                 NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
             }
         }
