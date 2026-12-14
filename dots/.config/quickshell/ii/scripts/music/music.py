@@ -1072,6 +1072,9 @@ def make_mpris(daemon, loop):
             cover = art_file_if_cached(cur.get("art"), 800)
             if cover:
                 md["mpris:artUrl"] = "file://" + cover
+            # A shared room: the others have this song already, so it isn't mirrored to a phone
+            if daemon.room and daemon.room.active:
+                md["ii:room"] = True
             return dbus.Dictionary(md, signature="sv")
 
         def player_props(self):

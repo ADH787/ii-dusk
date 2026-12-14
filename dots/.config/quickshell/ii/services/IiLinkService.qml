@@ -3092,13 +3092,19 @@ Singleton {
         return (player?.dbusName ?? "").startsWith("org.mpris.MediaPlayer2.iitools_");
     }
 
+    // The music player in a Listen Together room: the phone is likely in it too, and a second
+    // player for the same song there fights the first, pausing the room.
+    function _isRoomPlayer(player): bool {
+        return player?.metadata?.["ii:room"] === true;
+    }
+
     readonly property var pcMediaPlayer: {
         if (root.pcMediaDev === "")
             return null;
         const active = MprisController.activePlayer;
-        if (active && !root._isPhonePlayer(active))
+        if (active && !root._isPhonePlayer(active) && !root._isRoomPlayer(active))
             return active;
-        const list = Array.from(MprisController.players).filter(p => !root._isPhonePlayer(p));
+        const list = Array.from(MprisController.players).filter(p => !root._isPhonePlayer(p) && !root._isRoomPlayer(p));
         return list.find(p => p.isPlaying) ?? list[0] ?? null;
     }
 
