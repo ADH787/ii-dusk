@@ -323,6 +323,7 @@ Item {
         // Mirrors BarGradientOverlay's own gate, span and 300 ms fade.
         readonly property bool barBandShown: Config.options.bar.barBackgroundStyle === 0
             && Config.options.bar.transparentGlow
+            && Appearance.m3colors.darkmode
             && GlobalStates.barOpen
             && !GlobalStates.lockLookFor(root.screenName)
         property real barBand: barBandShown ? 1 : 0

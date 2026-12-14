@@ -20,6 +20,7 @@ Item {
 
     readonly property bool shouldShow: Config.options.bar.barBackgroundStyle === 0
         && Config.options.bar.transparentGlow
+        && Appearance.m3colors.darkmode // in light mode it reads as a white haze
         && GlobalStates.barOpen
         && !barOverlayRoot.lockLook
 
@@ -159,12 +160,10 @@ Item {
         readonly property int overlayW: isVertical ? overlaySpan : parent.width
         readonly property int overlayH: !isVertical ? overlaySpan : parent.height
 
-        // Darkens under light bar text; light mode has dark text, so it lightens there.
-        readonly property bool darkText: !Appearance.m3colors.darkmode
-        readonly property color edgeColor: darkText ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(0, 0, 0, 0.45)
-        readonly property color midColor: darkText ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(0, 0, 0, 0.15)
-        // the same colour with no alpha: "transparent" is black and would grey the fade
-        readonly property color endColor: darkText ? Qt.rgba(1, 1, 1, 0) : "transparent"
+        // Darkens under the light bar text; off altogether in light mode
+        readonly property color edgeColor: Qt.rgba(0, 0, 0, 0.45)
+        readonly property color midColor: Qt.rgba(0, 0, 0, 0.15)
+        readonly property color endColor: "transparent"
 
         Rectangle {
             x: barGradientOverlay.overlayX
