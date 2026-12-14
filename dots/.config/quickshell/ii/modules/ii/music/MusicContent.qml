@@ -378,5 +378,5 @@ FocusScope {
     }
     Component { id: libraryComponent; LibraryPage { controller: root } }
     Component { id: queueComponent; QueuePage {} }
-    Component { id: togetherComponent; TogetherPage {} }
+    Component { id: togetherComponent; TogetherPage { controller: root } }
 }

@@ -14,6 +14,7 @@ import qs.modules.ii.audioPlayer.components
 Item {
     id: root
 
+    property var controller: null
     readonly property var room: MusicService.together
     readonly property string status: root.room.status ?? "off"
     readonly property bool inRoom: root.status === "in"
@@ -31,9 +32,15 @@ Item {
         copiedTimer.restart();
     }
 
+    readonly property bool named: nameField.text.trim().length > 0
+
     function start(op: string): void {
-        MusicService.room(op, { name: nameField.text, code: codeField.text,
+        MusicService.room(op, { name: nameField.text, code: codeBoxes.code,
             server: root.otherServer ? serverField.text : "" });
+    }
+
+    function set(key: string, value: var): void {
+        MusicService.room("set", { key: key, value: value });
     }
 
     Timer {
@@ -49,6 +56,70 @@ Item {
         Layout.fillWidth: true
         color: AudioPlayerStyle.colField
         radius: AudioPlayerStyle.radiusBlock
+    }
+
+    component Setting: MusicToggle {
+        property string key: ""
+        checked: root.room[key] ?? false
+        onToggled: checked => root.set(key, checked)
+    }
+
+    /// Plays this computer a touch earlier or later than the room says
+    component Timing: Block {
+        id: timing
+        readonly property int offset: root.room.offset ?? 0
+        topLeftRadius: AudioPlayerStyle.radiusBlock
+        topRightRadius: AudioPlayerStyle.radiusBlock
+        implicitHeight: timingColumn.implicitHeight + 28
+
+        ColumnLayout {
+            id: timingColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: 16
+            anchors.rightMargin: 12
+            spacing: 8
+            StyledText {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                text: Translation.tr("Timing")
+                font.pixelSize: 14
+                font.weight: Font.Bold
+                color: Appearance.colors.colOnSurface
+            }
+            Hint {
+                text: Translation.tr("If you hear this computer behind the others, press Earlier. If it's ahead, press Later.")
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                AudioPillButton {
+                    label: Translation.tr("Later")
+                    symbol: "remove"
+                    onClicked: root.set("offset", timing.offset - 50)
+                }
+                StyledText {
+                    width: 96
+                    height: 44
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: (timing.offset > 0 ? "+" : "") + timing.offset + " ms"
+                    font.family: Appearance.font.family.monospace
+                    color: Appearance.colors.colOnSurface
+                }
+                AudioPillButton {
+                    label: Translation.tr("Earlier")
+                    symbol: "add"
+                    onClicked: root.set("offset", timing.offset + 50)
+                }
+                AudioPillButton {
+                    visible: timing.offset !== 0
+                    label: Translation.tr("Reset")
+                    onClicked: root.set("offset", 0)
+                }
+            }
+        }
     }
 
     component Hint: StyledText {
@@ -155,42 +226,101 @@ Item {
                     text: root.savedName
                 }
 
+                Block {
+                    implicitHeight: joinColumn.implicitHeight + 32
+
+                    ColumnLayout {
+                        id: joinColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: 16
+                        spacing: 14
+                        MusicHeading { Layout.fillWidth: true; text: Translation.tr("Join a room") }
+                        CodeBoxes {
+                            id: codeBoxes
+                            Layout.fillWidth: true
+                            onFilled: if ((root.room.join_on_code ?? true) && root.named && root.status === "off")
+                                root.start("join")
+                            onAccepted: if (joinButton.enabled) root.start("join")
+                        }
+                        Hint {
+                            horizontalAlignment: Text.AlignHCenter
+                            text: codeBoxes.complete && !root.named ? Translation.tr("Add your name above to join.")
+                                : Translation.tr("Type the code, or paste it or an invite link.")
+                        }
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 8
+                            AudioPillButton {
+                                symbol: "content_paste"
+                                label: Translation.tr("Paste")
+                                onClicked: codeBoxes.paste()
+                            }
+                            AudioPillButton {
+                                id: joinButton
+                                primary: true
+                                symbol: "login"
+                                label: Translation.tr("Join")
+                                enabled: root.named && codeBoxes.complete
+                                opacity: enabled ? 1 : 0.5
+                                onClicked: root.start("join")
+                            }
+                        }
+                    }
+                }
+
                 AudioPillButton {
-                    primary: true
+                    Layout.alignment: Qt.AlignHCenter
                     symbol: "group_add"
                     label: Translation.tr("Start a room")
-                    enabled: nameField.text.trim().length > 0
+                    enabled: root.named
                     opacity: enabled ? 1 : 0.5
                     onClicked: root.start("create")
                 }
 
-                MusicHeading {
+                ColumnLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: 6
-                    Layout.leftMargin: 4
-                    text: Translation.tr("Join a room")
+                    spacing: 2
+                    MusicHeading { Layout.fillWidth: true; Layout.leftMargin: 4; Layout.bottomMargin: 6; text: Translation.tr("When you join") }
+                    Setting {
+                        first: true
+                        key: "join_on_code"
+                        symbol: "bolt"
+                        label: Translation.tr("Join as soon as the code is in")
+                        hint: Translation.tr("No need to press Join")
+                    }
+                    Setting {
+                        last: true
+                        key: "sync_volume"
+                        symbol: "volume_up"
+                        label: Translation.tr("Follow the host's volume")
+                        hint: Translation.tr("Yours comes back when you leave")
+                    }
                 }
 
-                RowLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 10
-                    MaterialTextField {
-                        id: codeField
-                        Layout.fillWidth: true
-                        placeholderText: Translation.tr("Room code or invite link")
-                        maximumLength: 300
-                        font.capitalization: text.includes("/") ? Font.MixedCase : Font.AllUppercase
-                        onAccepted: if (joinButton.enabled) root.start("join")
+                    spacing: 2
+                    MusicHeading { Layout.fillWidth: true; Layout.leftMargin: 4; Layout.bottomMargin: 6; text: Translation.tr("When you host") }
+                    Setting {
+                        first: true
+                        key: "auto_approve"
+                        symbol: "how_to_reg"
+                        label: Translation.tr("Let people in without asking")
+                        hint: Translation.tr("Anyone with the code joins at once")
                     }
-                    AudioPillButton {
-                        id: joinButton
-                        symbol: "login"
-                        label: Translation.tr("Join")
-                        enabled: nameField.text.trim().length > 0 && codeField.text.trim().length > 0
-                        opacity: enabled ? 1 : 0.5
-                        onClicked: root.start("join")
+                    Setting {
+                        last: true
+                        key: "auto_accept"
+                        symbol: "playlist_add_check"
+                        label: Translation.tr("Accept song suggestions")
+                        hint: Translation.tr("Suggested songs go next in the queue without asking")
                     }
                 }
+
+                Timing {}
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -258,15 +388,10 @@ Item {
                     anchors.centerIn: parent
                     width: parent.width - 32
                     spacing: 10
-                    StyledText {
+                    CodeBoxes {
                         Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: root.room.code ?? ""
-                        font.family: Appearance.font.family.monospace
-                        font.pixelSize: 34
-                        font.letterSpacing: 4
-                        font.weight: Font.Bold
-                        color: Appearance.colors.colOnSurface
+                        readOnly: true
+                        code: root.room.code ?? ""
                     }
                     StyledText {
                         Layout.fillWidth: true
@@ -299,6 +424,30 @@ Item {
                 visible: root.inRoom && text.length > 0
                 Layout.leftMargin: 4
                 text: root.room.note ? Translation.tr(root.room.note) : ""
+            }
+
+            AudioPillButton {
+                visible: root.inRoom && !root.hosting
+                Layout.alignment: Qt.AlignHCenter
+                primary: true
+                symbol: "playlist_add"
+                label: Translation.tr("Suggest a song")
+                onClicked: root.controller?.selectTab("search")
+            }
+
+            ColumnLayout {
+                visible: root.inRoom && !root.hosting && (root.room.mine?.length ?? 0) > 0
+                Layout.fillWidth: true
+                spacing: 6
+                MusicHeading { Layout.fillWidth: true; Layout.leftMargin: 4; text: Translation.tr("Waiting for the host") }
+                Repeater {
+                    model: root.room.mine ?? []
+                    delegate: Person {
+                        required property var modelData
+                        symbol: "hourglass_top"
+                        title: modelData.title
+                    }
+                }
             }
 
             ColumnLayout {
@@ -386,6 +535,40 @@ Item {
                 }
             }
 
+            ColumnLayout {
+                visible: root.inRoom
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                spacing: 2
+                Setting {
+                    visible: root.hosting
+                    first: true
+                    key: "auto_approve"
+                    symbol: "how_to_reg"
+                    label: Translation.tr("Let people in without asking")
+                    hint: Translation.tr("Anyone with the code joins at once")
+                }
+                Setting {
+                    visible: root.hosting
+                    last: true
+                    key: "auto_accept"
+                    symbol: "playlist_add_check"
+                    label: Translation.tr("Accept song suggestions")
+                    hint: Translation.tr("Suggested songs go next in the queue without asking")
+                }
+                Setting {
+                    visible: !root.hosting
+                    first: true
+                    last: true
+                    key: "sync_volume"
+                    symbol: "volume_up"
+                    label: Translation.tr("Follow the host's volume")
+                    hint: Translation.tr("Yours comes back when you leave")
+                }
+            }
+
+            Timing { visible: root.inRoom }
+
             RowLayout {
                 visible: root.inRoom
                 Layout.fillWidth: true
@@ -401,13 +584,6 @@ Item {
                     symbol: "sync"
                     label: Translation.tr("Sync now")
                     onClicked: MusicService.room("resync")
-                }
-                Item { Layout.fillWidth: true }
-                M3EChip {
-                    visible: root.hosting
-                    label: Translation.tr("Let people in without asking")
-                    selected: root.room.auto ?? false
-                    onClicked: MusicService.room("auto", { on: !root.room.auto })
                 }
             }
         }

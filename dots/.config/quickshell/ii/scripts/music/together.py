@@ -29,6 +29,10 @@ RETRY_LIMIT = 30             # about twelve minutes; the server keeps a session 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 ART_HOSTS = (".googleusercontent.com", ".ggpht.com", ".ytimg.com")
 CANT_PLAY = "This song won't play here"
+# What the room page can change. `offset` is in milliseconds: how much earlier this computer
+# plays than it otherwise would, to make up for slow speakers here or on the other devices.
+PREFS = {"auto_approve": False, "auto_accept": False, "sync_volume": False, "join_on_code": True, "offset": 0}
+MAX_OFFSET = 2000
 
 # ── protobuf ─────────────────────────────────────────────────────────────────────────────
 # name -> {field number: (name, type)}; a type in a list repeats, a message name nests
@@ -293,9 +297,15 @@ class Room:
             saved = {}
         self.name = clean_name(saved.get("name"))
         self.server = str(saved.get("server") or DEFAULT_SERVER)
+        self.prefs = dict(PREFS)
+        stored = saved.get("prefs")
+        for key, value in (stored if isinstance(stored, dict) else {}).items():
+            if key in PREFS and type(value) is type(PREFS[key]):
+                self.prefs[key] = value
         self.task = None
         self.ws = None
-        self.auto = False
+        self.own_volume = None     # ours, from before the host's took over
+        self.set_to = None         # the volume the room last gave the player
         self.speed = 1.0
         self.reminded = -math.inf
         self.own = None            # the queue we had before a room chose the music
@@ -304,6 +314,9 @@ class Room:
     def clear(self, error=""):
         self.status, self.role, self.code, self.me, self.token = "off", "", "", "", ""
         self.users, self.requests, self.suggestions = {}, {}, {}
+        self.mine = {}             # a guest's suggestions the host hasn't answered
+        self.room_volume = None    # the host's, as a guest last heard it
+        self.seen_volume = self.sent_volume = None
         self.error, self.note = error, ""
         self.held = False          # a guest who paused for themselves
         self.target = None         # what a guest is following
@@ -326,7 +339,8 @@ class Room:
     def public(self):
         return {"status": self.status, "role": self.role, "code": self.code, "me": self.me, "name": self.name,
                 "server": self.server, "custom": self.server != DEFAULT_SERVER, "error": self.error,
-                "note": self.note, "held": self.held, "auto": self.auto,
+                "note": self.note, "held": self.held, **self.prefs,
+                "mine": [{"id": i, "title": title} for i, title in self.mine.items()],
                 "users": [dict(u, id=i) for i, u in self.users.items()],
                 "requests": [{"id": i, "name": n} for i, n in self.requests.items()],
                 "suggestions": [{"id": i, "from": s["from"], "title": s["track"]["title"],
@@ -339,7 +353,7 @@ class Room:
     def remember(self):
         try:
             self.saved_path.parent.mkdir(parents=True, exist_ok=True)
-            self.saved_path.write_text(json.dumps({"name": self.name, "server": self.server}))
+            self.saved_path.write_text(json.dumps({"name": self.name, "server": self.server, "prefs": self.prefs}))
         except OSError:
             pass
 
@@ -365,11 +379,9 @@ class Room:
             self.task = asyncio.ensure_future(self.run(op, code))
         elif op == "leave":
             await self.leave()
-        elif op == "auto":
-            self.auto = bool(msg.get("on"))
-            if self.auto:
-                for user in list(self.requests):
-                    await self.admit(user, True)
+        elif op == "set":
+            if not await self.set_pref(str(msg.get("key")), msg.get("value")):
+                return {"ok": False, "error": "unknown room setting"}
         elif op in ("approve", "reject"):
             await self.admit(str(msg.get("user")), op == "approve")
         elif op == "kick":
@@ -385,6 +397,67 @@ class Room:
             return {"ok": False, "error": "unknown room command"}
         await self.changed()
         return {"ok": True}
+
+    async def set_pref(self, key, value):
+        if key not in PREFS or type(value) is not type(PREFS[key]):
+            return False
+        if key == "offset":
+            value = max(-MAX_OFFSET, min(value, MAX_OFFSET))
+        changed, self.prefs[key] = value != self.prefs[key], value
+        self.remember()
+        if key == "auto_approve" and value:
+            for user in list(self.requests):
+                await self.admit(user, True)
+        elif key == "auto_accept" and value:
+            for ident in list(self.suggestions):
+                await self.answer(ident, True)
+        elif key == "sync_volume":
+            if value:
+                await self.follow_volume()
+            else:
+                await self.restore_volume()
+        elif key == "offset" and changed and self.status == "in":
+            self.retime()
+        return True
+
+    def retime(self):
+        """Move to the new timing at once, rather than drifting there."""
+        if self.role == "host":
+            if self.sent.get("track"):
+                self.sent["moved"] = True  # published as a seek, which guests jump to
+        elif self.ready() and not self.held and self.target["playing"]:
+            self.player.seek_to(self.wanted())
+            self.settle = time.monotonic() + 2.0
+            self.set_speed(1.0)
+
+    # ── volume ──
+    async def set_volume(self, volume):
+        p = self.player
+        p.volume = volume
+        p.send(["set_property", "volume", volume])
+        p.dirty = True
+        await p.broadcast(False)
+
+    async def follow_volume(self):
+        """A guest takes the host's volume, unless muted here."""
+        if not self.prefs["sync_volume"] or self.role != "guest" or self.room_volume is None:
+            return
+        if self.player.volume <= 1:
+            return
+        if self.own_volume is None:
+            self.own_volume = self.player.volume
+        self.set_to = round(self.room_volume * 100)
+        await self.set_volume(self.set_to)
+
+    async def restore_volume(self):
+        """Back to our own volume, unless it has been changed by hand since."""
+        own, self.own_volume = self.own_volume, None
+        if own is not None and abs(self.player.volume - self.set_to) <= 1:
+            await self.set_volume(own)
+
+    def hear_volume(self, volume):
+        if math.isfinite(volume):
+            self.room_volume = max(0.0, min(volume, 1.0))
 
     async def refuse(self, why):
         self.error = why
@@ -407,6 +480,7 @@ class Room:
         """Out of the room: the player is ours again, with our queue, at its normal speed."""
         self.set_speed(1.0)
         self.clear(error)
+        await self.restore_volume()
         await self.restore_queue()
 
     def keep_queue(self):
@@ -572,6 +646,7 @@ class Room:
         if self.role == "host":
             track = state["current_track"]
             self.sent = {"track": track["id"], "playing": None, "queue": None} if track else {}
+            self.seen_volume = self.sent_volume = None
         else:
             self.target = None
             self.keep_queue()
@@ -581,7 +656,7 @@ class Room:
     async def on_join_request(self, p):
         user, name = p["user_id"], clean_name(p["username"]) or "Someone"
         self.requests[user] = name
-        if self.auto:
+        if self.prefs["auto_approve"]:
             await self.admit(user, True)
         else:
             asyncio.ensure_future(self.ask(user, name))
@@ -633,9 +708,11 @@ class Room:
         role = "host" if p["new_host_id"] == self.me else "guest"
         if role != self.role:
             self.role, self.held = role, False
-            self.requests, self.suggestions = {}, {}
+            self.requests, self.suggestions, self.mine = {}, {}, {}
+            self.seen_volume = self.sent_volume = None
             self.set_speed(1.0)
             if role == "host":
+                await self.restore_volume()
                 # Carry on from the room's song rather than restarting it for everyone.
                 followed = self.target and self.target["track"]["id"]
                 self.sent = {"track": followed, "playing": None, "queue": None} if followed else {}
@@ -659,7 +736,11 @@ class Room:
             return
         name = clean_name(p["from_username"]) or "Someone"
         self.suggestions[p["suggestion_id"]] = {"from": name, "track": track}
-        self.notify("Listening together", f"{name} suggests “{track['title']}”")
+        if self.prefs["auto_accept"]:
+            await self.answer(p["suggestion_id"], True)
+            self.notify("Listening together", f"{name} added “{track['title']}”")
+        else:
+            self.notify("Listening together", f"{name} suggests “{track['title']}”")
         await self.changed()
 
     async def answer(self, ident, yes):
@@ -677,12 +758,20 @@ class Room:
                 await player.broadcast(True)
         await self.send("approve_suggestion" if yes else "reject_suggestion", suggestion_id=ident)
 
+    async def on_suggestion_submitted(self, p):
+        track = from_wire(p["track_info"])
+        if track:
+            self.mine[p["suggestion_id"]] = track["title"]
+            await self.changed()
+
     async def on_suggestion_approved(self, p):
+        self.mine.pop(p["suggestion_id"], None)
         self.note = "The host added your suggestion"
         self.notify("Listening together", self.note)
         await self.changed()
 
     async def on_suggestion_rejected(self, p):
+        self.mine.pop(p["suggestion_id"], None)
         self.note = "The host passed on your suggestion"
         await self.changed()
 
@@ -698,6 +787,11 @@ class Room:
     async def publish(self):
         """Tell the room what changed in the host's player since last time."""
         p, sent = self.player, self.sent
+        # Sent once it has stood still for a moment, so dragging the slider isn't a flood
+        if p.volume == self.seen_volume != self.sent_volume:
+            if await self.action("set_volume", volume=max(0, min(p.volume, 100)) / 100):
+                self.sent_volume = p.volume
+        self.seen_volume = p.volume
         current = p.current()
         track = current["id"] if current and (p.loading or p.loaded_id == current["id"]) else None
         if track is None:
@@ -718,10 +812,13 @@ class Room:
                 sent["queue"] = ids
         if p.loading:
             return
-        playing, position, now = not p.paused, p.position_now(), time.monotonic()
+        playing, now = not p.paused, time.monotonic()
+        position = max(0.0, p.position_now() - self.prefs["offset"] / 1000)
         verb = None
         if playing != sent.get("playing"):
             verb = "play" if playing else "pause"
+        elif sent.pop("moved", False):
+            verb = "seek"
         else:
             expected = sent["anchor"] + (now - sent["at"] if playing else 0)
             if abs(position - expected) > 1.5:
@@ -743,7 +840,7 @@ class Room:
         position, now = t["position"], self.clock.now()
         if t["playing"] and t["at"] and now:
             position += max(0, now - t["at"]) / 1000
-        return position
+        return max(0.0, position + self.prefs["offset"] / 1000)
 
     def ready(self):
         """Is the room's song the one loaded in our player?"""
@@ -765,6 +862,9 @@ class Room:
             asyncio.ensure_future(p.play_index(0, paused=True))
 
     async def apply_state(self, state):
+        if state.get("volume", 0) > 0:  # zero is also what a server leaves out
+            self.hear_volume(state["volume"])
+            await self.follow_volume()
         track = from_wire(state["current_track"])
         if not track:
             self.target = None
@@ -786,7 +886,10 @@ class Room:
         if self.role != "guest":
             return
         action = p["action"]
-        if action == "change_track":
+        if action == "set_volume":
+            self.hear_volume(p["volume"])
+            await self.follow_volume()
+        elif action == "change_track":
             track = from_wire(p["track_info"])
             if not track:
                 return
@@ -825,7 +928,7 @@ class Room:
                 p.seek_to(position)
             return
         if p.paused or jumped or off > 0.75:
-            if off > 0.3:
+            if off > 0.15:
                 p.seek_to(position)
             p.send(["set_property", "pause", False])
             self.settle = time.monotonic() + 2.0
@@ -847,9 +950,9 @@ class Room:
             p.seek_to(position + 0.1)
             self.settle = time.monotonic() + 3.0
             self.set_speed(1.0)
-        elif abs(drift) > 0.08:
-            self.set_speed(1.0 + max(-0.015, min(0.015, drift / 20)))
-        elif abs(drift) < 0.04:
+        elif abs(drift) > 0.04:
+            self.set_speed(1.0 + max(-0.03, min(0.03, drift / 8)))
+        elif abs(drift) < 0.02:
             self.set_speed(1.0)
 
     async def follow(self):
@@ -888,10 +991,16 @@ class Room:
         """A guest's playback command. None lets the player handle it as usual."""
         cmd = msg.get("cmd")
         if cmd in ("toggle", "pause", "resume", "stop"):
-            self.held = not self.held if cmd == "toggle" else cmd != "resume"
+            # Play means play, going by what is heard rather than by what was pressed before
+            self.held = cmd in ("pause", "stop") or (cmd == "toggle" and not self.player.paused)
             self.set_speed(1.0)
             if self.held:
                 self.player.send(["set_property", "pause", True])
+            elif self.target and not self.target["playing"]:
+                self.note = "The host has paused"
+                if time.monotonic() - self.reminded > 10:
+                    self.reminded = time.monotonic()
+                    self.notify("Listening together", self.note)
             else:
                 self.settle = 0.0
                 self.sync()

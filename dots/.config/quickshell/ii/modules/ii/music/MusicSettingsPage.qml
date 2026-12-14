@@ -50,50 +50,6 @@ Item {
         font.pixelSize: 12
     }
 
-    component Toggle: Block {
-        id: toggle
-        property string symbol: ""
-        property string label: ""
-        property string hint: ""
-        property bool checked: false
-        signal toggled(bool checked)
-        implicitHeight: toggleRow.implicitHeight + 24
-
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: toggle.toggled(!toggle.checked)
-        }
-        RowLayout {
-            id: toggleRow
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 14
-            anchors.rightMargin: 16
-            spacing: 14
-            MaterialShapeWrappedMaterialSymbol {
-                text: toggle.symbol
-                iconSize: 18
-                padding: 9
-                shape: toggle.checked ? MaterialShape.Shape.Cookie9Sided : MaterialShape.Shape.Circle
-                color: Appearance.colors.colSecondaryContainer
-                colSymbol: Appearance.colors.colOnSecondaryContainer
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Title { text: toggle.label }
-                Hint { text: toggle.hint }
-            }
-            StyledSwitch {
-                checked: toggle.checked
-                checkable: false
-                onClicked: toggle.toggled(!toggle.checked)
-            }
-        }
-    }
-
     component Cache: Block {
         id: row
         property string what: ""
@@ -160,7 +116,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 2
 
-                Toggle {
+                MusicToggle {
                     first: true
                     symbol: "radio"
                     label: Translation.tr("Keep playing similar songs")
@@ -168,7 +124,7 @@ Item {
                     checked: root.s.autoplay_radio ?? true
                     onToggled: checked => MusicService.saveSettings({ "autoplay_radio": checked })
                 }
-                Toggle {
+                MusicToggle {
                     last: true
                     symbol: "download"
                     label: Translation.tr("Download songs I like")
