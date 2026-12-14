@@ -20,6 +20,10 @@ Item {
     readonly property bool hosting: root.inRoom && root.room.role === "host"
     property bool otherServer: false
     property string copied: ""
+    // The fields bind to these, not to `room`: every player update replaces `room`,
+    // which would overwrite what is being typed
+    readonly property string savedName: root.room.name ?? ""
+    readonly property string savedServer: root.room.custom ? root.room.server : ""
 
     function copy(what: string, text: string): void {
         Quickshell.clipboardText = text;
@@ -148,7 +152,7 @@ Item {
                     Layout.fillWidth: true
                     placeholderText: Translation.tr("Your name in the room")
                     maximumLength: 30
-                    text: root.room.name ?? ""
+                    text: root.savedName
                 }
 
                 AudioPillButton {
@@ -208,7 +212,7 @@ Item {
                     visible: root.otherServer
                     Layout.fillWidth: true
                     placeholderText: "wss://…/ws"
-                    text: root.room.custom ? root.room.server : ""
+                    text: root.savedServer
                 }
                 Component.onCompleted: root.otherServer = root.room.custom ?? false
             }
