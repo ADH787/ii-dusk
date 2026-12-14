@@ -44,6 +44,13 @@ Item {
     readonly property bool loading: root.shared ? LyricsService.searching : MusicService.lyricsLoading
     property bool userScrolling: false
 
+    // The language is the media view's, so choosing it in either place sets both
+    LyricsTranslator {
+        id: translator
+        language: Config.options.background.mediaMode.lyricsTranslationLanguage
+        source: root.loading ? [] : root.lines.map(l => l.text)
+    }
+
     // Where the song is, with the user's sync offset from the media view's settings
     readonly property real position: root.shared ? LyricsService.syncPosition
         : MusicService.position + (Config.options.background.mediaMode.lyricsOffsetMs ?? 0) / 1000
@@ -162,30 +169,49 @@ Item {
                 property real emphasis: row.active ? 1 : 0
                 Behavior on emphasis { NumberAnimation { duration: Appearance.animation.elementMoveFast.duration; easing.type: Appearance.animation.elementMoveFast.type; easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve } }
                 width: ListView.view.width
-                height: lineText.implicitHeight * (root.synced ? 0.9 : 1) + (root.synced ? 8 : 4)
+                readonly property string translated: translator.translations?.[String(row.modelData.text ?? "").trim()] ?? ""
+                height: column.implicitHeight * (root.synced ? 0.9 : 1) + (root.synced ? 8 : 4)
 
                 // Layout is always at the sung line's size; the other lines are the same text
                 // scaled down, so the list never reflows as the song moves.
-                StyledText {
-                    id: lineText
+                Column {
+                    id: column
                     anchors.verticalCenter: parent.verticalCenter
                     x: root.synced ? 20 : 8
                     width: root.synced ? (parent.width - 40) : (parent.width - 16)
-                    textFormat: row.active && root.currentHtml.length > 0 ? Text.StyledText : Text.PlainText
-                    text: row.active && root.currentHtml.length > 0 ? root.currentHtml
-                        : (row.modelData.text.length > 0 ? row.modelData.text : "♪")
-                    wrapMode: Text.Wrap
-                    horizontalAlignment: Text.AlignLeft
-                    font.family: Appearance.font.family.title
-                    font.pixelSize: root.synced ? 30 : 18
-                    font.variableAxes: root.synced ? AudioPlayerStyle.axesDisplay : AudioPlayerStyle.axesRound
-                    color: row.active ? root.accent : Appearance.colors.colOnSurface
+                    spacing: 2
                     opacity: !root.synced ? 0.9
                         : row.active ? 1 : Math.max(0.16, 0.5 - row.distance * 0.1)
                     transformOrigin: Item.Left
                     scale: root.synced ? 0.86 + 0.14 * row.emphasis : 1
                     Behavior on opacity { NumberAnimation { duration: Appearance.animation.elementMoveFast.duration; easing.type: Appearance.animation.elementMoveFast.type; easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve } }
-                    Behavior on color { ColorAnimation { duration: Appearance.animation.elementMoveFast.duration; easing.type: Appearance.animation.elementMoveFast.type; easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve } }
+
+                    StyledText {
+                        id: lineText
+                        width: parent.width
+                        textFormat: row.active && root.currentHtml.length > 0 ? Text.StyledText : Text.PlainText
+                        text: row.active && root.currentHtml.length > 0 ? root.currentHtml
+                            : (row.modelData.text.length > 0 ? row.modelData.text : "♪")
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignLeft
+                        font.family: Appearance.font.family.title
+                        font.pixelSize: root.synced ? 30 : 18
+                        font.variableAxes: root.synced ? AudioPlayerStyle.axesDisplay : AudioPlayerStyle.axesRound
+                        color: row.active ? root.accent : Appearance.colors.colOnSurface
+                        Behavior on color { ColorAnimation { duration: Appearance.animation.elementMoveFast.duration; easing.type: Appearance.animation.elementMoveFast.type; easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve } }
+                    }
+                    StyledText {
+                        visible: row.translated.length > 0
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        text: row.translated
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignLeft
+                        font.pixelSize: root.synced ? 19 : 14
+                        color: Appearance.colors.colSubtext
+                    }
                 }
 
                 MouseArea {
@@ -199,6 +225,27 @@ Item {
                 }
             }
         }
+    }
+
+    // In the faded strip at the top, where no line is being read
+    LyricsTranslationPicker {
+        visible: root.lines.length > 0 && !root.loading
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 6
+        width: implicitHeight
+        iconOnly: true
+        popupWidth: 220
+    }
+
+    AudioPillButton {
+        visible: translator.failed
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 8
+        symbol: "refresh"
+        label: Translation.tr("Couldn't translate. Try again")
+        onClicked: translator.retry()
     }
 
     Rectangle {
