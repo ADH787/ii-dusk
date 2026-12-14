@@ -236,6 +236,8 @@ Item {
         width: implicitHeight
         iconOnly: true
         popupWidth: 220
+        // It sits at the right edge, so the list opens leftwards
+        popup.x: width - popup.width
     }
 
     AudioPillButton {

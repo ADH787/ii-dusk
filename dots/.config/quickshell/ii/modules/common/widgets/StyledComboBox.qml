@@ -220,6 +220,7 @@ ComboBox {
             }
 
             StyledText {
+                id: itemLabel
                 Layout.fillWidth: true
                 Layout.preferredHeight: Appearance.font.pixelSize.larger
                 color: itemDelegate.colText
@@ -232,7 +233,8 @@ ComboBox {
 
         StyledToolTip {
             text: itemDelegate.model[root.textRole] || ""
-            extraVisibleCondition: itemDelegate.hovered && root.popup.visible
+            // Only for a name the row had to cut short
+            extraVisibleCondition: itemDelegate.hovered && root.popup.visible && itemLabel.truncated
         }
     }
 
