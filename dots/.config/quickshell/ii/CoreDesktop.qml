@@ -59,6 +59,19 @@ Scope {
         Qt.callLater(() => barExtraCondition = true);
     }
 
+    // At boot the bar waits for the island's first frame, then builds in one go. Built
+    // asynchronously it gets only a few ms per rendered frame and takes over a second
+    // longer; built in one go beside the island it holds the island's frame back.
+    // Only the notch reports its first frame.
+    readonly property bool barMayBuild: IslandPolicy.style !== "notch" || StartupState.islandReady
+        || root.islandWaitOver || StartupState.desktopReady
+    property bool islandWaitOver: false
+    Timer {
+        interval: 1500
+        running: root.wallpaperReady && !root.barMayBuild
+        onTriggered: root.islandWaitOver = true
+    }
+
     BarPopupService {}
 
     // The lock screen is part of the first paint, not the "remaining panels" stage: with
@@ -74,12 +87,14 @@ Scope {
         priority: 5
     }
     PanelUrlLoader {
-        extraCondition: GlobalStates.barEnabled && root.activeFamily && (root.wallpaperReady || StartupState.desktopReady) && !BarPlacement.vertical && root.barExtraCondition && !GlobalStates.connectModeActive
+        extraCondition: GlobalStates.barEnabled && root.activeFamily && (root.wallpaperReady || StartupState.desktopReady) && !BarPlacement.vertical && root.barMayBuild && root.barExtraCondition && !GlobalStates.connectModeActive
+        asyncLoad: StartupState.desktopReady
         panelUrl: Qt.resolvedUrl("modules/ii/bar/Bar.qml")
         priority: 4
     }
     PanelUrlLoader {
-        extraCondition: GlobalStates.barEnabled && root.activeFamily && (root.wallpaperReady || StartupState.desktopReady) && BarPlacement.vertical && root.barExtraCondition && !GlobalStates.connectModeActive
+        extraCondition: GlobalStates.barEnabled && root.activeFamily && (root.wallpaperReady || StartupState.desktopReady) && BarPlacement.vertical && root.barMayBuild && root.barExtraCondition && !GlobalStates.connectModeActive
+        asyncLoad: StartupState.desktopReady
         panelUrl: Qt.resolvedUrl("modules/ii/verticalBar/VerticalBar.qml")
         priority: 4
     }
