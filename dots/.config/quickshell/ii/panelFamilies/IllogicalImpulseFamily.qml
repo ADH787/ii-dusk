@@ -97,11 +97,6 @@ Scope {
         panelUrl: Qt.resolvedUrl("../modules/ii/cheatsheet/CheatsheetController.qml")
     }
     PanelUrlLoader {
-        // Multi-provider weather window; the Scope holds the keybind and IPC target.
-        extraCondition: Config.options.weatherApp?.enable ?? true
-        panelUrl: Qt.resolvedUrl("../modules/ii/weather/WeatherApp.qml")
-    }
-    PanelUrlLoader {
         // Ambient sound mixer; the Scope holds the keybind and IPC target, a daemon plays the mix.
         extraCondition: Config.options.soundscapes?.enable ?? true
         panelUrl: Qt.resolvedUrl("../modules/ii/soundscapes/SoundscapesApp.qml")

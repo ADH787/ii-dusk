@@ -228,10 +228,6 @@ Scope {
         panelUrl: Qt.resolvedUrl("../modules/ii/notes/NotesApp.qml")
     }
 
-    PanelUrlLoader {
-        extraCondition: Config.options.weatherApp?.enable ?? true
-        panelUrl: Qt.resolvedUrl("../modules/ii/weather/WeatherApp.qml")
-    }
 
     PanelUrlLoader {
         extraCondition: Config.options.soundscapes?.enable ?? true

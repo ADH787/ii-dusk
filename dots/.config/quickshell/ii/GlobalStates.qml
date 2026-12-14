@@ -216,16 +216,6 @@ Singleton {
         root.panadoroAppOpen = true;
     }
 
-    /// The floating weather app (multi-provider forecasts, charts and air quality).
-    property bool weatherAppOpen: false
-    /// A tab the weather app should land on when it opens, consumed on arrival.
-    property string weatherAppPendingTab: ""
-
-    function openWeatherApp(tab = ""): void {
-        root.weatherAppPendingTab = String(tab ?? "");
-        root.weatherAppOpen = true;
-    }
-
     /// Qanun: tuner, metronome, maqams, sheet music, tracks and flashcards.
     property bool qanunOpen: false
     property string qanunPendingTab: ""
@@ -792,6 +782,45 @@ Singleton {
         Quickshell.execDetached([
             "bash", "-c",
             "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call vitals quit >/dev/null 2>&1 || qs -c ii ipc call vitals open >/dev/null 2>&1",
+            "--", entry
+        ]);
+    }
+
+    /// Standalone ii Weather app (apps/weather.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS.
+    property bool weatherAppOpen: false
+    property string weatherAppPendingPage: ""
+
+    function openWeatherApp(page = ""): void {
+        if (!(Config.options?.weatherApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/weather.qml");
+        // The bar, widgets and toggles name the pages of the app this one replaced
+        const renamed = ({ hourly: "forecast", daily: "forecast", charts: "forecast", details: "overview" });
+        const asked = String(page ?? "").trim();
+        const cleanPage = renamed[asked] ?? asked;
+        const floating = Config.options?.weatherApp?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center] env II_WEATHER_INITIAL_PAGE=$PAGE qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center] env II_WEATHER_INITIAL_PAGE=$PAGE qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_WEATHER_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_WEATHER_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; PAGE=\"$2\"; qs -p \"$ENTRY\" ipc call weather open \"$PAGE\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanPage
+        ]);
+    }
+
+    function closeWeatherApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/weather.qml"), "ipc", "call", "weather", "quit"]);
+    }
+
+    function toggleWeatherApp(): void {
+        if (!(Config.options?.weatherApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/weather.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call weather quit >/dev/null 2>&1 || qs -c ii ipc call weatherApp open >/dev/null 2>&1",
             "--", entry
         ]);
     }
@@ -3196,6 +3225,42 @@ Singleton {
         name: "vitalsToggle"
         description: "Toggles the standalone ii Vitals app"
         onPressed: root.toggleVitalsApp()
+    }
+
+    IpcHandler {
+        target: "weatherApp"
+
+        function open(): void {
+            root.openWeatherApp("");
+        }
+
+        function openPage(page: string): void {
+            root.openWeatherApp(String(page ?? ""));
+        }
+
+        function close(): void {
+            root.closeWeatherApp();
+        }
+
+        function quit(): void {
+            root.closeWeatherApp();
+        }
+
+        function toggle(): void {
+            root.toggleWeatherApp();
+        }
+    }
+
+    GlobalShortcut {
+        name: "weatherAppOpen"
+        description: "Opens the standalone ii Weather app"
+        onPressed: root.openWeatherApp("")
+    }
+
+    GlobalShortcut {
+        name: "weatherAppToggle"
+        description: "Toggles the standalone ii Weather app"
+        onPressed: root.toggleWeatherApp()
     }
 
     IpcHandler {

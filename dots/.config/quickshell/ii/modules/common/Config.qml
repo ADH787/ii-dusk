@@ -8215,13 +8215,12 @@ Singleton {
             }
 
             /**
-             * The floating weather app. Only whether it exists lives out here; the
-             * source, places, units and alerts are edited from the app's own settings.
+             * Standalone ii Weather app (apps/weather.qml). Places and units are edited
+             * from the app's own settings.
              */
             property JsonObject weatherApp: JsonObject {
                 property bool enable: true
-                property bool openFloating: true // upstream's standalone apps/weather.qml
-                property string startTab: "overview" // "overview" | "hourly" | "daily" | "charts" | "details"
+                property bool openFloating: true
             }
 
             /**

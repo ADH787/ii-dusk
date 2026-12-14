@@ -161,7 +161,7 @@ hl.bind("CTRL + ALT + M", hl.dsp.global("quickshell:monitorToggle"), { descripti
 hl.bind("SUPER + CTRL + Q", hl.dsp.global("quickshell:ankiToggle"), { description = "Anki: Review flashcards" })
 hl.bind("SUPER + CTRL + B", hl.dsp.global("quickshell:booksOverlayToggle"), { description = "Books: Immersive browser (scroll and type to find)" })
 hl.bind("SUPER + CTRL + SHIFT + B", hl.dsp.global("quickshell:booksToggle"), { description = "Books: Open the library window" })
-hl.bind("SUPER + CTRL + F", hl.dsp.global("quickshell:weatherToggle"), { description = "Weather: Forecast, rain and air quality" })
+hl.bind("SUPER + CTRL + F", hl.dsp.global("quickshell:weatherAppToggle"), { description = "Weather: Forecast, rain and air quality" })
 hl.bind("SUPER + CTRL + U", hl.dsp.global("quickshell:youTubeToggle"), { description = "YouTube: Search and watch videos" })
 hl.bind("SUPER + CTRL + N", hl.dsp.global("quickshell:wikipediaToggle"), { description = "Wikipedia: Read articles" })
 --##! System apps
