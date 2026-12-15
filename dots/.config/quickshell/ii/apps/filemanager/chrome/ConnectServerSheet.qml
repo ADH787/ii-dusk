@@ -78,7 +78,12 @@ M3ESideSheetSlot {
                 if (!raw)
                     return "";
                 if (!/^[a-z][a-z0-9+.-]*:\/\//.test(raw)) {
-                    raw = (panel.protocol === "sftp" ? "sftp://" : "smb://") + raw;
+                    let prefix = "smb://";
+                    if (panel.protocol === "sftp")
+                        prefix = "sftp://";
+                    else if (panel.protocol === "ftp")
+                        prefix = panel.useFtps ? "ftps://" : "ftp://";
+                    raw = prefix + raw;
                 }
                 return raw;
             }
@@ -89,8 +94,9 @@ M3ESideSheetSlot {
                     panel.errorText = Translation.tr("Enter a server address.");
                     return;
                 }
-                if (!uri.startsWith("smb://") && !uri.startsWith("sftp://")) {
-                    // ftp://, dav:// and the rest: no login here, gio uses what it already knows
+                const proto = panel.detectProtocol(uri);
+                if (!proto) {
+                    // dav:// and the rest: no login here, gio uses what it already knows
                     root.store.connectServerOpen = false;
                     root.addressEntered(uri);
                     return;
