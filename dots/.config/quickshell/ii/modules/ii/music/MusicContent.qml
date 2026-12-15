@@ -292,11 +292,25 @@ FocusScope {
             spacing: AudioPlayerStyle.gap
 
             // The Now playing banner names the page itself
-            MusicToolbar {
-                id: toolbar
-                controller: root
+            RowLayout {
                 Layout.fillWidth: true
-                visible: !root.nowOpen || root.settingsOpen
+                spacing: AudioPlayerStyle.gap
+
+                MusicToolbar {
+                    id: toolbar
+                    controller: root
+                    Layout.fillWidth: true
+                    visible: !root.nowOpen || root.settingsOpen
+                }
+                // Now playing names the page itself, so its row holds only the close button
+                Item {
+                    Layout.fillWidth: true
+                    visible: !toolbar.visible
+                }
+                WindowCloseButton {
+                    diameter: toolbar.visible ? toolbar.implicitHeight : 48
+                    onClicked: root.closeRequested()
+                }
             }
 
             Item {

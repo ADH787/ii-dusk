@@ -27,9 +27,12 @@ Item {
     signal closeRequested()
 
     implicitHeight: ClockStyle.topBarHeight
+    /// Room kept at the right for the round close button, which sits outside the pane.
+    readonly property real closeRoom: root.showClose ? root.implicitHeight + ClockStyle.paneGap : 0
 
     Rectangle {
         anchors.fill: parent
+        anchors.rightMargin: root.closeRoom
         visible: root.pane
         radius: Math.round(26 * Appearance.rounding.scale)
         color: ClockStyle.colPane
@@ -40,7 +43,7 @@ Item {
             fill: parent
             leftMargin: !root.pane ? ClockStyle.gapTiny
                 : root.showBack ? (root.narrow ? 6 : 10) : (root.narrow ? 14 : 22)
-            rightMargin: !root.pane ? ClockStyle.gapTiny : root.narrow ? 6 : 10
+            rightMargin: root.closeRoom + (!root.pane ? ClockStyle.gapTiny : root.narrow ? 6 : 10)
         }
         spacing: ClockStyle.gapSmall
 
@@ -83,13 +86,13 @@ Item {
             id: actionRow
             spacing: ClockStyle.gapTiny
         }
+    }
 
-        ClockIconButton {
-            id: closeButton
-            visible: root.showClose
-            symbol: "close"
-            tooltip: Translation.tr("Close")
-            onClicked: root.closeRequested()
-        }
+    WindowCloseButton {
+        visible: root.showClose
+        diameter: root.implicitHeight
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        onClicked: root.closeRequested()
     }
 }
