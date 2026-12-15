@@ -286,6 +286,19 @@ def engines(path=CONF):
     return found
 
 
+def endpoint_alive():
+    """The microphone endpoint process, but only when it still owns ii_fx_source: after a
+    Bluetooth or PipeWire drop it can survive without the device, so it is killed."""
+    pids = engines(MIC_CONF)
+    if not pids:
+        return False
+    dump = subprocess.run(["pw-dump"], capture_output=True, text=True).stdout
+    if any("ii_fx_source" in nodes_owned_by(dump, pid) for pid in pids):
+        return True
+    kill_engines(MIC_CONF)
+    return False
+
+
 def pause_playback(value=None):
     """WirePlumber's "pause players whose output goes away" switch: read it, or set it
     until WirePlumber restarts."""
@@ -377,7 +390,7 @@ def start(presets, echo=None):
         raise Refused(f"Install {' and '.join(missing)} to use this preset.")
     echo = read_state().get("echoCancel", False) if echo is None else echo
     had_engine = bool(engines())
-    had_endpoint = bool(engines(MIC_CONF))
+    had_endpoint = endpoint_alive()
     old_config = CONF.read_text() if had_engine and CONF.exists() else None
     stop_processing()
     # A legacy engine owned the old source; it must be stopped before creating
