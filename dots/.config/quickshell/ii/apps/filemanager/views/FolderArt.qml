@@ -28,8 +28,18 @@ Item {
     property bool hovered: false
     property bool dropOver: false
     property bool dimmed: false
+    // A caller drawing the folder on its own surface (the desktop's section
+    // cards) passes its colours: { container, onContainer, paper }. `paper`
+    // inks the sheets, which otherwise take onContainer.
+    property var tokens: null
+    // The papers' rise as a multiple of the file manager's: a small folder
+    // needs more of its sheet to show the lift at all.
+    property real liftScale: 1
+    // The symbol outlined at rest, filled on hover (the desktop's choice).
+    property bool outlineSymbol: false
 
-    readonly property var hue: FileManagerStyle.hueTokens(root.customHue.length > 0 ? root.customHue : Fmt.hueForItem(root.item))
+    readonly property var hue: root.tokens ?? FileManagerStyle.hueTokens(root.customHue.length > 0 ? root.customHue : Fmt.hueForItem(root.item))
+    readonly property color paperInk: root.hue.paper ?? root.hue.onContainer
     readonly property color colFront: root.dimmed
         ? ColorUtils.mix(hue.container, FileManagerStyle.colSurfaceLow, 0.45)
         : hue.container
@@ -38,18 +48,18 @@ Item {
         ? ColorUtils.mix(hue.onContainer, FileManagerStyle.colSurfaceLow, 0.45)
         : hue.onContainer
     readonly property color colPaper1: root.dimmed
-        ? ColorUtils.mix(ColorUtils.mix(hue.onContainer, hue.container, 0.88), FileManagerStyle.colSurfaceLow, 0.45)
-        : ColorUtils.mix(hue.onContainer, hue.container, 0.88)
+        ? ColorUtils.mix(ColorUtils.mix(root.paperInk, hue.container, 0.88), FileManagerStyle.colSurfaceLow, 0.45)
+        : ColorUtils.mix(root.paperInk, hue.container, 0.88)
     readonly property color colPaper2: root.dimmed
-        ? ColorUtils.mix(ColorUtils.mix(hue.onContainer, hue.container, 0.70), FileManagerStyle.colSurfaceLow, 0.45)
-        : ColorUtils.mix(hue.onContainer, hue.container, 0.70)
+        ? ColorUtils.mix(ColorUtils.mix(root.paperInk, hue.container, 0.70), FileManagerStyle.colSurfaceLow, 0.45)
+        : ColorUtils.mix(root.paperInk, hue.container, 0.70)
     readonly property var previews: Array.isArray(root.item?.previews) ? root.item.previews : []
     readonly property int childCount: Number(root.item?.childCount ?? 0)
     readonly property bool hasPapers: previews.length > 0 || childCount > 0
     readonly property real cornerR: Math.max(3, Math.round(width * 0.085))
 
     // Lift offset matching prototype FileTile.tsx (-9% hover, -14% dropOver of sheet height)
-    readonly property real liftFactor: root.dropOver ? 0.14 : (root.hovered ? 0.09 : 0.0)
+    readonly property real liftFactor: (root.dropOver ? 0.14 : (root.hovered ? 0.09 : 0.0)) * root.liftScale
 
     readonly property bool simpleMode: FileManagerStyle.simpleIcons
 
@@ -63,11 +73,12 @@ Item {
         radius: Math.round(Math.min(width, height) * 0.26)
         color: root.colFront
 
-        MaterialSymbol {
+        SmoothFillSymbol {
             anchors.centerIn: parent
             text: root.dropOver ? "download" : (root.customIcon.length > 0 ? root.customIcon : Fmt.iconForItem(root.item))
             iconSize: Math.max(14, Math.round(Math.min(parent.width, parent.height) * 0.52))
-            fill: 1
+            outlined: root.outlineSymbol
+            solid: root.hovered || root.dropOver
             color: root.colIcon
         }
     }
@@ -186,11 +197,12 @@ Item {
             }
         }
 
-        MaterialSymbol {
+        SmoothFillSymbol {
             anchors.centerIn: parent
             text: root.dropOver ? "download" : (root.customIcon.length > 0 ? root.customIcon : Fmt.iconForItem(root.item))
             iconSize: Math.max(10, Math.min(Math.round(frontFlap.height * 0.62), Math.round(root.width * 0.24)))
-            fill: 1
+            outlined: root.outlineSymbol
+            solid: root.hovered || root.dropOver
             opacity: 0.9
             color: root.colIcon
         }

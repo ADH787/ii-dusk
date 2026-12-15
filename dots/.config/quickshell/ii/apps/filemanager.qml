@@ -36,7 +36,7 @@ ApplicationWindow {
     // Mirror the whole window for right-to-left languages
     contentItem.LayoutMirroring.enabled: Translation.isRtl
     contentItem.LayoutMirroring.childrenInherit: true
-    color: FileManagerStyle.colSurface
+    color: Appearance.windowColor(FileManagerStyle.colSurface)
 
     // The helper ends with the process, so closing in the middle of a copy would leave it half done
     readonly property bool textFieldFocused: {

@@ -788,7 +788,7 @@ Singleton {
         .concat(root.touchpadEnabled ? ["touchpad"] : [])
         .concat(root.drawEnabled ? ["draw"] : [])
         .concat(root.presentEnabled ? ["present"] : [])
-        .concat(PhoneScreenService.enabled ? (PhoneScreenService.wirelessEnabled ? ["screen", "screenWifi", "screenTools", "screenAudio", "screenUdp"] : ["screen", "screenTools"]) : [])
+        .concat(PhoneScreenService.enabled ? (PhoneScreenService.wirelessEnabled ? ["screen", "screenWifi", "screenTools", "screenWindows", "screenAudio", "screenUdp"] : ["screen", "screenTools", "screenWindows"]) : [])
         .concat(root.cameraEnabled ? ["camera"] : [])
         .concat(root.micEnabled ? ["mic"] : [])
         .concat(root.usageEnabled ? ["usage"] : [])
@@ -4090,7 +4090,8 @@ Singleton {
         // sshfs would time out waiting for its own prompt.
         filesMount.environment = { IILINK_PW: password, SSH_ASKPASS_REQUIRE: "never" };
         filesMount.command = ["bash", "-c",
-            'set -e; fusermount3 -uz -- "$1" 2>/dev/null || true; '
+            'command -v sshfs >/dev/null 2>&1 || exit 127; '
+            + 'set -e; fusermount3 -uz -- "$1" 2>/dev/null || true; '
             + 'mkdir -p -m 700 -- "$1"; '
             + 'printf "[%s]:%s %s\n" "$2" "$3" "$4" > "$5"; '
             + 'printf %s "$IILINK_PW" | sshfs -p "$3" -o password_stdin,reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,'
@@ -4112,7 +4113,10 @@ Singleton {
             if (exitCode !== 0) {
                 root._unforward(filesMount.fwd);
                 console.warn("[IiLinkService] sshfs failed:", filesMountErr.text);
-                const msg = Translation.tr("Could not mount the phone's storage: %1").arg(filesMountErr.text.trim() || exitCode);
+                // 127: sshfs is not installed (checked before mounting).
+                const msg = exitCode === 127
+                    ? Translation.tr("Can't open the phone's files: sshfs is not installed. Install the \"sshfs\" package (\"fuse-sshfs\" on Fedora) and try again.")
+                    : Translation.tr("Could not mount the phone's storage: %1").arg(filesMountErr.text.trim() || exitCode);
                 root._filesProblem(msg);
                 root._resolveFilesMount(filesMount.dev, "", "", msg);
                 return;

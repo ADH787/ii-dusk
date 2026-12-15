@@ -35,9 +35,9 @@ ApplicationWindow {
     // Mirror the whole window for right-to-left languages
     contentItem.LayoutMirroring.enabled: Translation.isRtl
     contentItem.LayoutMirroring.childrenInherit: true
-    color: Config.options?.appearance?.transparency?.enable
+    color: Appearance.windowColor(Config.options?.appearance?.transparency?.enable
         ? Appearance.colors.colLayer0
-        : Appearance.m3colors.m3background
+        : Appearance.m3colors.m3background)
 
     onClosing: Qt.quit()
 

@@ -229,6 +229,11 @@ Singleton {
         root._shellIpc(p !== "" ? ["gallery", "openPath", p] : ["gallery", "open"]);
     }
 
+    function openWeatherApp(page = ""): void {
+        const p = String(page ?? "");
+        root._shellIpc(p !== "" ? ["weatherApp", "openPage", p] : ["weatherApp", "open"]);
+    }
+
     function openEasyEffectsApp(tab = ""): void {
         root._shellIpc(["settings", "openEasyEffects", String(tab ?? "")]);
     }

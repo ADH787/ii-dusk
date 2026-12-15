@@ -1423,25 +1423,65 @@ QtObject {
         ]);
     }
 
-    function addSavedServer(uri: string, label: string, protocol: string, username: string, domain: string): void {
+    function _detectServerProtocol(uri: string): string {
+        const low = String(uri ?? "").trim().toLowerCase();
+        if (low.startsWith("ftps://") || low.startsWith("ftpis://"))
+            return "ftps";
+        if (low.startsWith("ftp://"))
+            return "ftp";
+        if (low.startsWith("sftp://"))
+            return "sftp";
+        return "smb";
+    }
+
+    function addSavedServer(uri: string, label: string, protocol: string, username: string, domain: string, pinnedToSidebar, anonymous): void {
         const clean = String(uri ?? "").trim();
         if (!clean)
             return;
+        const cur = store.savedServers ?? [];
+        let prev = null;
+        for (let i = 0; i < cur.length; i++) {
+            if (cur[i] && cur[i].uri === clean) {
+                prev = cur[i];
+                break;
+            }
+        }
         const next = [];
         next.push({
             uri: clean,
             label: String(label || clean),
-            protocol: String(protocol || (clean.startsWith("sftp://") ? "sftp" : "smb")),
+            protocol: String(protocol || store._detectServerProtocol(clean)),
             username: String(username ?? ""),
-            domain: String(domain ?? "")
+            domain: String(domain ?? ""),
+            anonymous: anonymous !== undefined ? Boolean(anonymous) : Boolean(prev?.anonymous),
+            pinnedToSidebar: pinnedToSidebar !== undefined ? Boolean(pinnedToSidebar) : Boolean(prev?.pinnedToSidebar)
         });
-        const cur = store.savedServers ?? [];
         for (let i = 0; i < cur.length; i++) {
             if (cur[i] && cur[i].uri !== clean)
                 next.push(cur[i]);
         }
         store.savedServers = next.slice(0, 20);
         store.scheduleSave();
+    }
+
+    function toggleSavedServerSidebar(uri: string): bool {
+        const cur = store.savedServers ?? [];
+        const next = [];
+        let pinnedNow = false;
+        for (let i = 0; i < cur.length; i++) {
+            const s = cur[i];
+            if (!s)
+                continue;
+            if (s.uri === uri) {
+                pinnedNow = !Boolean(s.pinnedToSidebar);
+                next.push(Object.assign({}, s, { pinnedToSidebar: pinnedNow }));
+            } else {
+                next.push(s);
+            }
+        }
+        store.savedServers = next;
+        store.scheduleSave();
+        return pinnedNow;
     }
 
     function removeSavedServer(uri: string): void {
