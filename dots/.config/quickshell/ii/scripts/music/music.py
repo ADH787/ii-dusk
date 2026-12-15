@@ -1400,18 +1400,26 @@ class Daemon:
         if got and time.time() - got[1] < 2700:
             await wait_until(got[2])
             return got[0]
-        proc = await asyncio.create_subprocess_exec(
-            "yt-dlp", "-f", "bestaudio", "--no-warnings", "--no-playlist", "--ignore-config",
-            "-O", "%(available_at)s", "-O", "urls",
-            f"https://music.youtube.com/watch?v={vid}",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        try:
-            so, se = await asyncio.wait_for(proc.communicate(), 45)
-        except asyncio.TimeoutError:
-            proc.kill()
-            raise RuntimeError("YouTube took too long to answer")
-        lines = so.decode().strip().splitlines()
-        url = lines[1] if len(lines) > 1 else ""
+        # YouTube's bot check answers some requests and not others from the same
+        # address, so a rejected one is simply asked again.
+        for attempt in range(4):
+            # After one rejection, sign in with the browser's cookies (Firefox by default)
+            cookies = ["--cookies-from-browser", self.cfg.get("cookies_browser") or "firefox"] if attempt else []
+            proc = await asyncio.create_subprocess_exec(
+                "yt-dlp", "-f", "bestaudio", "--no-warnings", "--no-playlist", "--ignore-config", *cookies,
+                "-O", "%(available_at)s", "-O", "urls",
+                f"https://music.youtube.com/watch?v={vid}",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            try:
+                so, se = await asyncio.wait_for(proc.communicate(), 45)
+            except asyncio.TimeoutError:
+                proc.kill()
+                raise RuntimeError("YouTube took too long to answer")
+            lines = so.decode().strip().splitlines()
+            url = lines[1] if len(lines) > 1 else ""
+            if url or "not a bot" not in se.decode():
+                break
+            await asyncio.sleep(1 + attempt)
         if proc.returncode != 0 or not url:
             err = [l for l in se.decode().splitlines() if l.strip()]
             raise RuntimeError(re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", err[-1]) if err else "Could not resolve the track")
