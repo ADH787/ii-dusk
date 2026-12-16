@@ -91,6 +91,24 @@ Item {
     property string secondaryMaterialSymbol: ""
     property real sliderValue: 0
     signal moved(real value)
+    // A wheel notch or swipe upwards, after `moved`; also sent at the top of the range.
+    signal scrolledUp
+
+    readonly property real wheelStep: 0.05 // per wheel notch
+
+    // Returns false when the wheel belongs to the panel (paging, edit mode, tray).
+    function scrollBy(wheel) {
+        const delta = wheel.angleDelta.y;
+        if (root.editMode || root.isUnused || delta === 0 || Math.abs(wheel.angleDelta.x) > Math.abs(delta))
+            return false;
+        // Touchpads send fractions of a notch, so the step scales with the delta.
+        const max = Math.max(1, root.sliderValue); // keep a boosted volume above 100%
+        root._activeValueAnimDuration = 0;
+        root.moved(Math.max(0, Math.min(max, root.sliderValue + delta / 120 * root.wheelStep)));
+        if (delta > 0)
+            root.scrolledUp();
+        return true;
+    }
     
     // For specific toggles to handle right-click actions if they want
     signal openMenu
@@ -249,6 +267,7 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     hoverEnabled: true
                     onClicked: root.openMenu()
+                    onWheel: wheel => wheel.accepted = root.scrollBy(wheel)
                 }
 
                 QuickToggleIcon {

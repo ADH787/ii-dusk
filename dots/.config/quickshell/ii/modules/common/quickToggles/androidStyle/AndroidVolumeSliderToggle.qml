@@ -21,4 +21,8 @@ AndroidSliderWidgetBase {
             Audio.sink.audio.volume = value;
         }
     }
+    onScrolledUp: {
+        if (Audio.sink?.audio?.muted)
+            Audio.sink.audio.muted = false;
+    }
 }
