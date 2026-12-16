@@ -18,7 +18,7 @@ import "QuickToggleCatalog.js" as QuickToggleCatalog
  * - Horizontal format (2:1, 4:2, 6:3) based on HoriClock
  * - Vertical format (1:2, 2:4, 3:6) based on FlexClock
  *
- * Does not toggle anything on click; purely an information display tile that can be
+ * A tap opens the Clock app; otherwise an information display tile that can be
  * moved, resized proportionally, and arranged in the grid during edit mode.
  */
 Item {
@@ -540,5 +540,12 @@ Item {
         id: editableItem
         target: root
         visualItem: visualButton
+    }
+
+    TapHandler {
+        enabled: !root.editMode && !root.isUnused
+        acceptedButtons: Qt.LeftButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: GlobalStates.openClockApp()
     }
 }

@@ -23,12 +23,13 @@ import qs.modules.ii.background.widgets.clock
  * - A tile taller than wide stacks the two lines (the vertical form); a wider tile runs
  *   the single-line form.
  *
- * Does not toggle anything on click; purely an information display tile.
+ * A tap opens the Clock app; otherwise an information display tile.
  */
 AndroidWidgetTileBase {
     id: root
 
     tooltipText: Translation.tr("Clock")
+    tapAction: () => GlobalStates.openClockApp()
 
     /** Portrait tiles stack the lines, landscape tiles run the single-line form. */
     readonly property bool isVertical: root.surface.height > root.surface.width

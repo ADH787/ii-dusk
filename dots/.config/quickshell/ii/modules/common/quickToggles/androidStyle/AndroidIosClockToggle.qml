@@ -17,7 +17,7 @@ import "QuickToggleCatalog.js" as QuickToggleCatalog
  * - Vertical format (1x1, 1x2, 1x3, 1x4, 2x2, 2x3, 2x4, 4x4): Date on top, Hours on top, Minutes on bottom with tight spacing.
  * - Horizontal format (2x1, 3x1, 4x1, 3x2, 4x2): Date on top, single-line "HH:MM" below.
  *
- * Does not toggle anything on click; purely an information display tile that can be
+ * A tap opens the Clock app; otherwise an information display tile that can be
  * moved, resized, and arranged in the grid during edit mode.
  */
 Item {
@@ -357,5 +357,12 @@ Item {
         id: editableItem
         target: root
         visualItem: visualButton
+    }
+
+    TapHandler {
+        enabled: !root.editMode && !root.isUnused
+        acceptedButtons: Qt.LeftButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: GlobalStates.openClockApp()
     }
 }

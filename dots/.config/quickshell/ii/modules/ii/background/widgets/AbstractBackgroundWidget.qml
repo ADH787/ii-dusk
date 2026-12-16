@@ -1459,6 +1459,10 @@ AbstractWidget {
             requestContextMenu(mouse.x, mouse.y);
     }
 
+    // Every desktop clock opens the Clock app on a plain click, under the same rules
+    // as the weather widgets below.
+    readonly property bool opensClockApp: /clock|^nagasaki/.test(root.configEntryName)
+
     // A weather widget names the weather app tab a plain click opens ("" = its default
     // landing). The click must not have become a drag, and Edit Mode keeps a click for
     // selecting the widget; previews and the lock screen never open anything.
@@ -1467,7 +1471,7 @@ AbstractWidget {
     property bool _tapMoved: false
     Connections {
         target: root
-        enabled: root.opensWeatherApp
+        enabled: root.opensWeatherApp || root.opensClockApp
         function onIsDraggingChanged() {
             if (root.isDragging)
                 root._tapMoved = true;
@@ -1477,7 +1481,10 @@ AbstractWidget {
         function onClicked(mouse) {
             if (mouse.button !== Qt.LeftButton || root._tapMoved || root.isPreview || root.editModeActive || GlobalStates.screenLocked)
                 return;
-            GlobalStates.openWeatherApp(root.weatherAppTab);
+            if (root.opensClockApp)
+                GlobalStates.openClockApp();
+            else
+                GlobalStates.openWeatherApp(root.weatherAppTab);
         }
     }
     animateXPos: _positionAnimReady && entryDone && !isDragging && !isDraggingOrSettling && !groupDragging
