@@ -147,7 +147,7 @@ hl.bind("SUPER + CTRL + SHIFT + G", hl.dsp.global("quickshell:gameCenterOpen"), 
 -- App shortcuts: Super+Ctrl+letter opens an app you use, Ctrl+Alt+letter a system or hardware
 -- app, Super+Alt+letter an overlay (Notes, Clock and Usage live there). Shift on an app
 -- chord opens it as a window where it has one.
-hl.bind("SUPER + CTRL + X", hl.dsp.global("quickshell:calculatorToggle"), { description = "Calculator: Toggle the calculator" })
+hl.bind("SUPER + CTRL + X", hl.dsp.global("quickshell:calculatorAppToggle"), { description = "Calculator: Toggle the calculator" })
 --##! System apps
 hl.bind("CTRL + ALT + D", hl.dsp.global("quickshell:displayModesToggle"), { description = "Display: Toggle display modes" })
 --##! Shell apps
