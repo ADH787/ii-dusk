@@ -52,10 +52,7 @@ Item {
     readonly property bool isHidden: !!(root.item?.hidden || String(root.item?.name ?? "").startsWith("."))
     readonly property bool compact: root.tileSize < 110
     readonly property int thumbBucket: Fmt.quantizedThumbSize(root.tileSize)
-    readonly property bool onImage: !isDir && (String(root.item?.kind ?? "") === "image" || String(root.item?.kind ?? "") === "video")
     readonly property int childCount: Number(root.item?.childCount ?? -1)
-    readonly property string extText: String(root.item?.ext ?? "")
-    readonly property bool shellTranslucent: Appearance.shellTransparent
 
     // Decided once, when the tile is made: bound to itemIndex it would drop back to false as a
     // delete moved a later tile up, leaving it covered with no timer to lift it
@@ -262,56 +259,6 @@ Item {
                                 NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
                             }
                         }
-                    }
-                }
-
-                // Corner pill TL: file extension (solid when shell is solid, translucent when shell transparency is on)
-                Rectangle {
-                    visible: !root.isDir && !root.compact && root.extText.length > 0 && !root.selected
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.margins: 8
-                    implicitHeight: 22
-                    implicitWidth: extLbl.implicitWidth + 14
-                    radius: 11
-                    color: root.shellTranslucent
-                        ? (root.onImage ? Qt.rgba(0, 0, 0, 0.50) : Qt.alpha(FileManagerStyle.colSurface, 0.72))
-                        : FileManagerStyle.colSurfaceHighest
-
-                    Text {
-                        id: extLbl
-                        anchors.centerIn: parent
-                        renderType: Text.QtRendering
-                        text: root.extText
-                        font.family: FileManagerStyle.fontMain
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                        color: (root.shellTranslucent && root.onImage) ? "#ffffff" : FileManagerStyle.colOnSurface
-                    }
-                }
-
-                // Corner pill BR: file size
-                Rectangle {
-                    visible: !root.isDir && !root.compact
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 8
-                    implicitHeight: 22
-                    implicitWidth: szLbl.implicitWidth + 14
-                    radius: 11
-                    color: root.shellTranslucent
-                        ? (root.onImage ? Qt.rgba(0, 0, 0, 0.50) : Qt.alpha(FileManagerStyle.colSurface, 0.72))
-                        : FileManagerStyle.colSurfaceHighest
-
-                    Text {
-                        id: szLbl
-                        anchors.centerIn: parent
-                        renderType: Text.QtRendering
-                        text: Fmt.fmtSize(root.item?.size ?? 0, 0)
-                        font.family: FileManagerStyle.fontMain
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                        color: (root.shellTranslucent && root.onImage) ? "#ffffff" : FileManagerStyle.colOnSurface
                     }
                 }
 
@@ -614,7 +561,7 @@ Item {
                 elide: Text.ElideRight
                 text: root.subText.length > 0
                     ? root.subText
-                    : !root.isDir ? Fmt.fmtAgo(root.item?.mtime ?? 0, Translation.tr)
+                    : !root.isDir ? [Fmt.fmtSize(root.item?.size ?? 0, 0), Fmt.fmtAgo(root.item?.mtime ?? 0, Translation.tr)].filter(t => t.length > 0).join(" · ")
                     : root.item?.totalSize !== undefined ? Fmt.fmtSize(root.item.totalSize)
                     : root.childCount < 0 ? Translation.tr("Folder")
                     : root.childCount === 1 ? Translation.tr("1 item") : Translation.tr("%1 items").arg(root.childCount)

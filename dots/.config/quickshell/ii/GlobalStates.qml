@@ -225,14 +225,7 @@ Singleton {
         root.qanunOpen = true;
     }
 
-    /// The calculator window, built on demand like the clock app.
-    property bool calculatorAppOpen: false
-
-    function openCalculatorApp(): void {
-        root.calculatorAppOpen = true;
-    }
-
-    /// The Syncplay window: watch together, built on demand like the calculator.
+    /// The Syncplay window: watch together, built on demand.
     property bool syncplayAppOpen: false
 
     function openSyncplayApp(): void {
@@ -246,7 +239,7 @@ Singleton {
         root.quickShareAppOpen = true;
     }
 
-    /// The mediator browser, built on demand like the calculator. The tab is consumed on arrival.
+    /// The mediator browser, built on demand. The tab is consumed on arrival.
     property bool mediatorAppOpen: false
     property string mediatorPendingTab: ""
     /// Window or full-screen overlay; a fresh open follows Config.options.mediator.presentation.
@@ -750,6 +743,21 @@ Singleton {
         Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/filemanager.qml"), "ipc", "call", "filemanager", "quit"]);
     }
 
+    /// Standalone ii Text Editor app (apps/texteditor.qml). Runs in its own qs -p process so closing
+    /// it returns 100% of its memory to the OS; single-instance via IPC and respects
+    /// `textEditorApp.openFloating` from Settings -> Apps & overlays.
+    function openTextEditorApp(path = ""): void {
+        if (!(Config.options?.textEditorApp?.enable ?? true))
+            return;
+        const launcher = Quickshell.shellPath("scripts/texteditor/launch.sh");
+        const cleanPath = String(path ?? "").trim();
+        const floating = Config.options?.textEditorApp?.openFloating ?? true;
+        const args = [launcher, floating ? "--floating" : "--tiling"];
+        if (cleanPath.length > 0)
+            args.push(cleanPath);
+        Quickshell.execDetached(args);
+    }
+
     /// Standalone ii Vitals app (apps/vitals.qml). Runs in its own qs -p process so closing it
     /// returns 100% of its memory to the OS while VitalsService keeps syncing in the shell.
     property bool vitalsAppOpen: false
@@ -782,6 +790,44 @@ Singleton {
         Quickshell.execDetached([
             "bash", "-c",
             "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call vitals quit >/dev/null 2>&1 || qs -c ii ipc call vitals open >/dev/null 2>&1",
+            "--", entry
+        ]);
+    }
+
+    /// Standalone ii Calculator app (apps/calculator.qml). Runs in its own qs -p process so closing it
+    /// returns 100% of its memory to the OS.
+    property bool calculatorAppOpen: false
+    property string calculatorAppPendingPage: ""
+
+    function openCalculatorApp(page = "", expression = ""): void {
+        if (!(Config.options?.calculatorApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/calculator.qml");
+        const cleanPage = ["calc", "history", "convert", "settings"].includes(page) ? page : "";
+        // Pass only encoded data through the compositor's command string.
+        const encoded = encodeURIComponent(expression).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16));
+        const floating = Config.options?.calculatorApp?.openFloating ?? true;
+        const launchScript = floating
+            ? "hyprctl dispatch \"hl.dsp.exec_cmd(\\\"[float; center; size 420 820] env II_CALCULATOR_EXPR=$3 II_CALCULATOR_INITIAL_PAGE=$PAGE qs -p $ENTRY\\\")\" 2>/dev/null | grep -qi '^ok' || hyprctl dispatch exec \"[float; center; size 420 820] env II_CALCULATOR_EXPR=$3 II_CALCULATOR_INITIAL_PAGE=$PAGE qs -p $ENTRY\" 2>/dev/null | grep -qi '^ok' || II_CALCULATOR_EXPR=$3 II_CALCULATOR_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null"
+            : "II_CALCULATOR_EXPR=$3 II_CALCULATOR_INITIAL_PAGE=\"$PAGE\" setsid -f qs -p \"$ENTRY\" >/dev/null 2>&1 </dev/null";
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; PAGE=\"$2\"; qs -p \"$ENTRY\" ipc call calculator \"$4\" \"$5\" >/dev/null 2>&1 || { " + launchScript + "; }",
+            "--", entry, cleanPage, encoded, expression ? "openExpr" : "open", expression || cleanPage
+        ]);
+    }
+
+    function closeCalculatorApp(): void {
+        Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/calculator.qml"), "ipc", "call", "calculator", "quit"]);
+    }
+
+    function toggleCalculatorApp(): void {
+        if (!(Config.options?.calculatorApp?.enable ?? true))
+            return;
+        const entry = Quickshell.shellPath("apps/calculator.qml");
+        Quickshell.execDetached([
+            "bash", "-c",
+            "ENTRY=\"$1\"; qs -p \"$ENTRY\" ipc call calculator quit >/dev/null 2>&1 || qs -c ii ipc call calculatorApp open >/dev/null 2>&1",
             "--", entry
         ]);
     }
@@ -3228,6 +3274,42 @@ Singleton {
     }
 
     IpcHandler {
+        target: "calculatorApp"
+
+        function open(): void {
+            root.openCalculatorApp("");
+        }
+
+        function openPage(page: string): void {
+            root.openCalculatorApp(String(page ?? ""));
+        }
+
+        function close(): void {
+            root.closeCalculatorApp();
+        }
+
+        function quit(): void {
+            root.closeCalculatorApp();
+        }
+
+        function toggle(): void {
+            root.toggleCalculatorApp();
+        }
+    }
+
+    GlobalShortcut {
+        name: "calculatorAppOpen"
+        description: "Opens the standalone ii Calculator app"
+        onPressed: root.openCalculatorApp("")
+    }
+
+    GlobalShortcut {
+        name: "calculatorAppToggle"
+        description: "Toggles the standalone ii Calculator app"
+        onPressed: root.toggleCalculatorApp()
+    }
+
+    IpcHandler {
         target: "weatherApp"
 
         function open(): void {
@@ -3474,6 +3556,24 @@ Singleton {
         name: "fileManagerOpen"
         description: "Opens the file manager"
         onPressed: root.openFileManagerApp("")
+    }
+
+    IpcHandler {
+        target: "texteditor"
+
+        function open(path: string): void {
+            root.openTextEditorApp(String(path ?? ""));
+        }
+
+        function quit(): void {
+            Quickshell.execDetached(["qs", "-p", Quickshell.shellPath("apps/texteditor.qml"), "ipc", "call", "texteditor", "quit"]);
+        }
+    }
+
+    GlobalShortcut {
+        name: "textEditorOpen"
+        description: "Opens the standalone Text Editor"
+        onPressed: root.openTextEditorApp("")
     }
 
     IpcHandler {

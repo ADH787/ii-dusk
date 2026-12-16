@@ -15,7 +15,6 @@ import qs.modules.ii.bluetoothConnectionPopup
 import qs.modules.ii.bluetoothPairing
 import qs.modules.ii.cheatsheet
 import qs.modules.ii.notes
-import qs.modules.ii.calculator
 import qs.modules.ii.anki
 import qs.modules.ii.books
 import qs.modules.ii.camera
@@ -110,11 +109,6 @@ Scope {
         // Habit tracker and focus timer. Its Scope holds the keybind; the window is
         // built only while Panadoro is open, and the timer keeps running without it.
         panelUrl: Qt.resolvedUrl("../modules/ii/panadoro/PanadoroApp.qml")
-    }
-    PanelUrlLoader {
-        // The calculator keeps its own open state, so its Scope holds the keybind and IPC
-        // target and the window exists only while it is open.
-        panelUrl: Qt.resolvedUrl("../modules/ii/calculator/CalculatorApp.qml")
     }
     PanelUrlLoader {
         panelUrl: Qt.resolvedUrl("../modules/ii/anki/AnkiApp.qml")

@@ -33,6 +33,9 @@ Item {
     property bool modesKeybindFound: true
     property bool galleryIsDefaultViewer: false
     property bool galleryDefaultBusy: false
+    property bool textEditorIsDefaultMarkdown: false
+    property bool textEditorShowInLauncher: false
+    property bool textEditorDefaultBusy: false
     property int fmBrandingRev: 0
     property int galleryBrandingRev: 0
     property int shellAppsBrandingRev: 0
@@ -44,7 +47,10 @@ Item {
     readonly property string calendarGeneratedLogoPath: `${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-calendar.png`
     readonly property string emailGeneratedLogoPath: `${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-email.png`
     readonly property string notesGeneratedLogoPath: `${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-notes.png`
+    readonly property string textEditorGeneratedLogoPath: `${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-texteditor.png`
+    readonly property string calculatorGeneratedLogoPath: `${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-calculator.png`
     readonly property string galleryDefaultScript: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/gallery/set_default_viewer.sh`
+    readonly property string textEditorIntegrationScript: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/texteditor/system_integration.sh`
 
     function refreshFileManagerBranding() {
         if (!fmBrandingProc.running)
@@ -123,6 +129,48 @@ Item {
         onExited: overlaysConfigRoot.galleryDefaultBusy = false
     }
 
+    function toggleTextEditorDefaultMarkdown() {
+        if (textEditorIntegProc.running)
+            return;
+        overlaysConfigRoot.textEditorDefaultBusy = true;
+        textEditorIntegProc.command = ["bash", overlaysConfigRoot.textEditorIntegrationScript,
+            overlaysConfigRoot.textEditorIsDefaultMarkdown ? "disable-default" : "enable-default", "markdown"];
+        textEditorIntegProc.running = true;
+    }
+
+    function toggleTextEditorLauncher() {
+        if (textEditorIntegProc.running)
+            return;
+        overlaysConfigRoot.textEditorDefaultBusy = true;
+        if (overlaysConfigRoot.textEditorShowInLauncher) {
+            textEditorIntegProc.command = overlaysConfigRoot.textEditorIsDefaultMarkdown
+                ? ["bash", overlaysConfigRoot.textEditorIntegrationScript, "install-desktop", "--hidden"]
+                : ["bash", overlaysConfigRoot.textEditorIntegrationScript, "uninstall-desktop"];
+        } else {
+            textEditorIntegProc.command = ["bash", overlaysConfigRoot.textEditorIntegrationScript, "install-desktop"];
+        }
+        textEditorIntegProc.running = true;
+    }
+
+    Process {
+        id: textEditorIntegProc
+        running: true
+        command: ["bash", overlaysConfigRoot.textEditorIntegrationScript, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                overlaysConfigRoot.textEditorDefaultBusy = false;
+                try {
+                    const res = JSON.parse(this.text || "{}");
+                    if (typeof res.defaultMarkdown === "boolean")
+                        overlaysConfigRoot.textEditorIsDefaultMarkdown = res.defaultMarkdown;
+                    if (typeof res.showInLauncher === "boolean")
+                        overlaysConfigRoot.textEditorShowInLauncher = res.showInLauncher;
+                } catch (e) {}
+            }
+        }
+        onExited: overlaysConfigRoot.textEditorDefaultBusy = false
+    }
+
     Process {
         running: overlaysConfigRoot.modesAvailable
         command: ["grep", "-rqsF", "quickshell:modesToggle", `${FileUtils.trimFileProtocol(Directories.config)}/hypr`]
@@ -145,7 +193,7 @@ Item {
             readonly property var allCards: [
                 shelf.notes, shelf.clock, shelf.easyEffects, shelf.liveDraw,
                 shelf.usage, shelf.modes, shelf.email, shelf.calendar,
-                shelf.gallery, shelf.fileManager, shelf.health, shelf.vitals, shelf.weather
+                shelf.gallery, shelf.fileManager, shelf.health, shelf.vitals, shelf.weather, shelf.calculator
             ]
             readonly property int loaded: allCards.filter(card => card && card.visible && card.checked).length
             readonly property int total: allCards.filter(card => card && card.visible).length
@@ -189,6 +237,7 @@ Item {
             property alias fileManager: fileManagerCard
             property alias health: healthCard
             property alias vitals: vitalsCard
+            property alias calculator: calculatorCard
             property alias weather: weatherCard
 
             AppCard {
@@ -771,6 +820,84 @@ Item {
             }
 
             AppCard {
+                id: textEditorCard
+                width: shelf.cardWidth
+                height: shelf.cardHeight
+                accent: "tertiary"
+                symbol: "edit_note"
+                customLogoSource: `file://${overlaysConfigRoot.textEditorGeneratedLogoPath}?r=${overlaysConfigRoot.shellAppsBrandingRev}`
+                customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-texteditor.svg")}`
+                shape: MaterialShape.Shape.Cookie12Sided
+                title: Translation.tr("Text Editor")
+                summary: Translation.tr("Standalone Markdown text editor with Write, Split and Read modes. Runs in its own process and frees all RAM on close.")
+                keys: {
+                    const bind = HyprlandBinds.effective.find(row => row.kind === "bind"
+                        && String(row.action ?? "").includes("quickshell:textEditorOpen"));
+                    if (!bind)
+                        return [];
+                    const mods = Array.from(bind.mods ?? []).map(m => m.charAt(0) + m.slice(1).toLowerCase());
+                    return mods.concat([String(bind.key ?? "").toUpperCase()]).filter(Boolean);
+                }
+                checked: Config.options.textEditorApp?.enable ?? true
+                onToggled: value => {
+                    if (Config.ready && Config.options.textEditorApp)
+                        Config.options.textEditorApp.enable = value;
+                }
+                onOpenRequested: GlobalStates.openTextEditorApp("")
+
+                ColorsChip {
+                    readonly property bool isFloating: Config.options.textEditorApp?.openFloating ?? true
+                    symbol: isFloating ? "picture_in_picture_alt" : "grid_view"
+                    label: isFloating ? Translation.tr("Floating") : Translation.tr("Tiling")
+                    chosen: isFloating
+                    colContent: textEditorCard.colOnPlate
+                    colChosen: textEditorCard.colStrong
+                    colOnChosen: textEditorCard.colOnStrong
+                    onClicked: {
+                        if (Config.ready && Config.options.textEditorApp)
+                            Config.options.textEditorApp.openFloating = !isFloating;
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Toggle whether Text Editor opens as a centered floating window or tiled.")
+                    }
+                }
+
+                ColorsChip {
+                    readonly property bool hasShortcut: textEditorCard.keys.length > 0
+                    symbol: "keyboard"
+                    label: hasShortcut ? Translation.tr("Shortcut") : Translation.tr("Set shortcut")
+                    chosen: hasShortcut
+                    colContent: textEditorCard.colOnPlate
+                    colChosen: textEditorCard.colStrong
+                    colOnChosen: textEditorCard.colOnStrong
+                    onClicked: {
+                        HyprlandGui.openTab("shortcuts");
+                        GlobalStates.openSettingsPage("hyprland");
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Open Hyprland Shortcuts to enable or edit the Text Editor keybind.")
+                    }
+                }
+
+                ColorsChip {
+                    symbol: overlaysConfigRoot.textEditorIsDefaultMarkdown ? "verified" : "markdown"
+                    label: overlaysConfigRoot.textEditorDefaultBusy
+                        ? Translation.tr("Updating…")
+                        : Translation.tr("Default MD")
+                    chosen: overlaysConfigRoot.textEditorIsDefaultMarkdown
+                    colContent: textEditorCard.colOnPlate
+                    colChosen: textEditorCard.colStrong
+                    colOnChosen: textEditorCard.colOnStrong
+                    onClicked: overlaysConfigRoot.toggleTextEditorDefaultMarkdown()
+                    StyledToolTip {
+                        text: overlaysConfigRoot.textEditorIsDefaultMarkdown
+                            ? Translation.tr("Text Editor is your default Markdown app. Click to restore your previous app.")
+                            : Translation.tr("Set Text Editor as the default app for Markdown files.")
+                    }
+                }
+            }
+
+            AppCard {
                 id: healthCard
                 visible: overlaysConfigRoot.iiFamilyAvailable
                 width: shelf.cardWidth
@@ -880,6 +1007,52 @@ Item {
                     }
                     StyledToolTip {
                         text: Translation.tr("Sync steps, sleep, heart rate and workouts from your phone over the ii link.")
+                    }
+                }
+            }
+
+            AppCard {
+                id: calculatorCard
+                width: shelf.cardWidth
+                height: shelf.cardHeight
+                accent: "primary"
+                symbol: "calculate"
+                customLogoSource: `file://${overlaysConfigRoot.calculatorGeneratedLogoPath}?r=${overlaysConfigRoot.shellAppsBrandingRev}`
+                customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-calculator.svg")}`
+                shape: MaterialShape.Shape.Cookie12Sided
+                title: Translation.tr("Calculator")
+                summary: Translation.tr("Basic and scientific calculations, history and offline unit conversions.")
+                keys: {
+                    const binds = HyprlandBinds.effective ?? [];
+                    const bind = binds.find(row => row.kind === "bind"
+                        && (String(row.action ?? "").includes("quickshell:calculatorAppToggle")
+                            || String(row.action ?? "").includes("quickshell:calculatorAppOpen")));
+                    if (!bind)
+                        return [];
+                    const mods = Array.from(bind.mods ?? []).map(m => m.charAt(0) + m.slice(1).toLowerCase());
+                    return mods.concat([String(bind.key ?? "").toUpperCase()]).filter(Boolean);
+                }
+                checked: Config.options.calculatorApp?.enable ?? true
+                onToggled: value => {
+                    if (Config.ready && Config.options.calculatorApp)
+                        Config.options.calculatorApp.enable = value;
+                }
+                onOpenRequested: GlobalStates.openCalculatorApp("calc")
+
+                ColorsChip {
+                    readonly property bool isFloating: Config.options.calculatorApp?.openFloating ?? true
+                    symbol: isFloating ? "picture_in_picture_alt" : "grid_view"
+                    label: isFloating ? Translation.tr("Floating") : Translation.tr("Tiling")
+                    chosen: isFloating
+                    colContent: calculatorCard.colOnPlate
+                    colChosen: calculatorCard.colStrong
+                    colOnChosen: calculatorCard.colOnStrong
+                    onClicked: {
+                        if (Config.ready && Config.options.calculatorApp)
+                            Config.options.calculatorApp.openFloating = !isFloating;
+                    }
+                    StyledToolTip {
+                        text: Translation.tr("Toggle whether Calculator opens as a centered floating window or tiled.")
                     }
                 }
             }

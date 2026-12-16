@@ -56,7 +56,7 @@ Singleton {
             patchbay: ["patchbay", "pipewire", "graph", "routing", "qpwgraph", "helvum", "connections", "jack", "midi", "audio routing"],
             quickshare: ["quick share", "quickshare", "nearby share", "send to phone", "android share", "airdrop"],
             syncplay: ["syncplay", "sync play", "watch together", "watch party", "together", "room", "shared playback", "movie night"],
-            calculator: ["calculator", "calc", "calculadora", "calcular", "math", "matematica", "matemática"],
+            calculator: ["calculator", "calculadora", "calc", "calcular", "math", "matematica", "matemática", "convert", "units", "conversor"],
             easyEffects: ["easyeffects", "easy effects", "equalizer", "equalizador", "eq", "audio preset", "preset", "sound effects", "efeitos"],
             health: ["health", "system health", "smart", "disk", "temperature", "sensors", "battery health", "journal", "failed services"],
             mediaControls: ["media controls", "player"], barToggle: ["bar", "barra"],
@@ -90,7 +90,19 @@ Singleton {
         { id: "weather", name: "Weather", icon: "cloud", category: "shell", searchable: true, enabled: () => Config.options.weatherApp?.enable ?? true },
         { id: "soundscapes", name: "Soundscapes", icon: "waves", category: "shell", searchable: true, enabled: () => Config.options.soundscapes?.enable ?? true },
         { id: "qanun", name: "Qanun", icon: "music_note", category: "shell", searchable: true, enabled: () => true },
-        { id: "calculator", name: "Calculator", icon: "calculate", category: "shell", searchable: true, enabled: () => true },
+        {
+            id: "calculator",
+            name: "Calculator",
+            icon: "calculate",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-calculator.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-calculator.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-calculator-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-calculator-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-calculator-iipack.png`,
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.calculatorApp?.enable ?? true
+        },
         { id: "quickshare", name: "Quick Share", icon: "send_to_mobile", category: "shell", searchable: true, enabled: () => true },
         { id: "syncplay", name: "Syncplay", icon: "group", category: "shell", searchable: true, enabled: () => true },
         { id: "easyEffects", name: "Audio effects", icon: "graphic_eq", category: "shell", searchable: true, enabled: () => Config.options.easyEffects?.appEnable ?? true },
@@ -169,12 +181,26 @@ Singleton {
             searchable: true,
             enabled: () => Config.options.fileManagerApp?.enable ?? true
         },
+        {
+            id: "texteditor",
+            name: "Text Editor",
+            icon: "edit_note",
+            customLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-texteditor.png`,
+            customLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-texteditor.svg")}`,
+            customMonoLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-texteditor-mono.png`,
+            customMonoLogoFallback: `file://${Quickshell.shellPath("assets/icons/ii-texteditor-symbolic.svg")}`,
+            customIiPackLogo: `file://${FileUtils.trimFileProtocol(Directories.state)}/user/generated/apps/ii-texteditor-iipack.png`,
+            keywords: ["text", "editor", "markdown", "md", "notes", "write", "texto"],
+            category: "shell",
+            searchable: true,
+            enabled: () => Config.options.textEditorApp?.enable ?? true
+        },
         { id: "vitals", name: "Vitals", icon: "ecg_heart", category: "shell", searchable: true, enabled: () => Config.options.vitals?.enable ?? true },
         { id: "disks", name: "Disks", icon: "hard_drive", category: "shell", searchable: true, enabled: () => true }
     ]
 
     /// The shell's own windowed apps. Search lists them as apps rather than as actions.
-    readonly property var appIds: ["notes", "clock", "panadoro", "weather", "soundscapes", "qanun", "calculator", "quickshare", "syncplay", "easyEffects", "usage", "modes", "downloads", "mixer", "packages", "anki", "books", "mediator", "bluetoothManager", "patchbay", "torrents", "diwan", "quran", "music", "monitor", "audioRecorder", "camera", "audioPlayer", "fileManager", "wikipedia", "youtube", "discordoVoice", "health", "email", "calendar", "gamecenter", "gallery", "vitals", "disks"]
+    readonly property var appIds: ["notes", "clock", "panadoro", "weather", "soundscapes", "qanun", "calculator", "quickshare", "syncplay", "easyEffects", "usage", "modes", "downloads", "mixer", "packages", "anki", "books", "mediator", "bluetoothManager", "patchbay", "torrents", "diwan", "quran", "music", "monitor", "audioRecorder", "camera", "audioPlayer", "fileManager", "wikipedia", "youtube", "discordoVoice", "health", "email", "calendar", "gamecenter", "gallery", "vitals", "disks", "texteditor"]
 
     readonly property var actions: TouchGestureActionRegistry.actions.concat(root.extraActions).map(action => Object.assign({}, action, {
         keywords: action.keywords ?? root.keywordsFor(action),
@@ -346,6 +372,10 @@ Singleton {
         }
         if (actionId === "filemanager") {
             GlobalStates.openStandaloneFileManagerApp("");
+            return;
+        }
+        if (actionId === "texteditor") {
+            GlobalStates.openTextEditorApp("");
             return;
         }
         if (actionId === "vitals") {

@@ -12,7 +12,6 @@ import qs.modules.lite
 import qs.modules.ii.alarmRingingPopup
 import qs.modules.ii.discordoVoice
 import qs.modules.ii.bluetoothPairing
-import qs.modules.ii.calculator
 import qs.modules.ii.anki
 import qs.modules.ii.books
 import qs.modules.ii.camera
@@ -175,9 +174,6 @@ Scope {
     }
     PanelUrlLoader {
         panelUrl: Qt.resolvedUrl("../modules/ii/diwan/DiwanApp.qml")
-    }
-    PanelUrlLoader {
-        panelUrl: Qt.resolvedUrl("../modules/ii/calculator/CalculatorApp.qml")
     }
     PanelUrlLoader {
         panelUrl: Qt.resolvedUrl("../modules/ii/anki/AnkiApp.qml")

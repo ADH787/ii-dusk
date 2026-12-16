@@ -68,6 +68,19 @@ FocusScope {
         onTriggered: root.typeAheadQuery = ""
     }
 
+    // positionViewAtIndex ignores bottomMargin, which would leave the item under the SelectionBar.
+    function _revealIndex(i: int): void {
+        const grid = root.viewMode === "grid";
+        const view = grid ? fileGrid : fileList;
+        view.positionViewAtIndex(i, grid ? GridView.Contain : ListView.Contain);
+        const item = view.itemAtIndex(i);
+        if (!item)
+            return;
+        const overflow = item.y + item.height - (view.contentY + view.height - view.bottomMargin);
+        if (overflow > 0)
+            view.contentY += overflow;
+    }
+
     function _jumpTypeAhead(ch: string): void {
         root.typeAheadQuery = root.typeAheadQuery + ch;
         typeAheadClearTimer.restart();
@@ -77,10 +90,7 @@ FocusScope {
             const nm = String(list[i]?.name ?? "").toLowerCase();
             if (nm.startsWith(q)) {
                 root.store.setSel([String(list[i].path)], String(list[i].path), root.paneIndex);
-                if (root.viewMode === "grid")
-                    fileGrid.positionViewAtIndex(i, GridView.Contain);
-                else
-                    fileList.positionViewAtIndex(i, ListView.Contain);
+                root._revealIndex(i);
                 return;
             }
         }
@@ -170,7 +180,7 @@ FocusScope {
             return;
         const view = root.viewMode === "grid" ? fileGrid : fileList;
         view.stopScroll();
-        view.positionViewAtIndex(index, root.viewMode === "grid" ? GridView.Contain : ListView.Contain);
+        root._revealIndex(index);
     }
 
     /// Where row `index` sits, in this view's coordinates (for menus opened from the keyboard)
@@ -621,10 +631,7 @@ FocusScope {
         root.store.pendingRevealPath = "";
         root.store.pendingOpenDetails = false;
         Qt.callLater(() => {
-            if (root.viewMode === "grid")
-                fileGrid.positionViewAtIndex(foundIdx, GridView.Contain);
-            else
-                fileList.positionViewAtIndex(foundIdx, ListView.Contain);
+            root._revealIndex(foundIdx);
         });
     }
 
