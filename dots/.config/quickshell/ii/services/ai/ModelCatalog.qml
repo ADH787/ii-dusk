@@ -395,7 +395,7 @@ QtObject {
             models: catalog.agentModelNames.claude?.length ? catalog.agentModelNames.claude : [{value: "default", title: Translation.tr("Claude Code default") }]
         },
         {
-            id: "opencode-server", name: "OpenCode", icon: "opencode-logo-light.svg",
+            id: "opencode-server", name: "OpenCode", icon: "opencode-symbolic.svg",
             description: Translation.tr("Uses the providers already connected in OpenCode. No keys stored in QuickShell."),
             homepage: "https://opencode.ai", endpoint: "agent://opencode", api_format: "opencode", requires_key: false,
             capabilities: {tools: true, attachments: true, samplingParams: false},

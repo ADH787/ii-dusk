@@ -23,6 +23,7 @@ import http.client
 import json
 import os
 import re
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -41,7 +42,7 @@ PROVIDER_META = {
     "antigravity": {"name": "Antigravity", "icon": "material-symbols_antigravity.svg"},
     "zai": {"name": "Z.AI GLM", "icon": "Zai.png"},
     "kimi": {"name": "Kimi Code", "icon": "MoonshotAI.png"},
-    "opencode": {"name": "OpenCode Go", "icon": "opencode-logo-light.svg"},
+    "opencode": {"name": "OpenCode Go", "icon": "opencode-symbolic.svg"},
     "openrouter": {"name": "OpenRouter", "icon": "openrouter-symbolic.svg"},
 }
 
@@ -51,7 +52,7 @@ ANTIGRAVITY_STATUS_PATH = f"/{ANTIGRAVITY_SERVICE}/GetUserStatus"
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 ZAI_USAGE_URL = "https://api.z.ai/api/monitor/usage/quota/limit"
 KIMI_USAGE_URL = "https://api.kimi.com/coding/v1/usages"
-OPENCODE_USAGE_URL = "https://opencode.ai/zen/go/v1/usage"
+OPENCODE_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
 OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
 NETWORK_CACHE_TTL_MS = 4 * 60 * 1000
@@ -389,6 +390,11 @@ def read_opencode_api_key(
 ) -> str:
     """Read one named OpenCode credential without exposing unrelated keys."""
     target = auth_path or Path.home() / ".local" / "share" / "opencode" / "auth.json"
+    provider_ids = tuple(provider_ids)
+    # OpenCode 2 keeps credentials in the database; auth.json is the 1.x store.
+    key = _read_opencode_db_key(provider_ids, target.with_name("opencode.db"))
+    if key:
+        return key
     credentials = read_json_object(target)
     for provider_id in provider_ids:
         entry = credentials.get(provider_id)
@@ -397,6 +403,33 @@ def read_opencode_api_key(
         key = str(entry.get("key") or "").strip()
         if key:
             return key
+    return ""
+
+
+def _read_opencode_db_key(provider_ids: tuple[str, ...], database: Path) -> str:
+    if not database.is_file():
+        return ""
+    try:
+        connection = sqlite3.connect(
+            f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=2
+        )
+        try:
+            for provider_id in provider_ids:
+                rows = connection.execute(
+                    "SELECT value FROM credential WHERE integration_id = ?"
+                    " ORDER BY active DESC, time_updated DESC",
+                    (provider_id,),
+                )
+                for (value,) in rows:
+                    entry = json.loads(value)
+                    if isinstance(entry, dict):
+                        key = str(entry.get("key") or "").strip()
+                        if key:
+                            return key
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        return ""
     return ""
 
 

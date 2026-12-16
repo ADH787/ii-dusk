@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -215,6 +216,28 @@ class AiPlanUsageParserTests(unittest.TestCase):
         self.assertEqual([item["windowKind"] for item in result["items"]], ["short", "weekly"])
         self.assertEqual(result["items"][0]["windowMinutes"], 300)
         self.assertEqual(result["items"][1]["remainingPercent"], 49)
+
+    def test_opencode_key_comes_from_the_v2_database(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            auth = Path(directory) / "auth.json"
+            auth.write_text(json.dumps({"opencode-go": {"key": "old-secret"}}))
+            self.assertEqual(MODULE.opencode_api_key(auth), "old-secret")
+            connection = sqlite3.connect(Path(directory) / "opencode.db")
+            connection.execute(
+                "CREATE TABLE credential"
+                " (integration_id TEXT, value TEXT, active INTEGER, time_updated INTEGER)"
+            )
+            connection.executemany(
+                "INSERT INTO credential VALUES ('opencode-go', ?, ?, ?)",
+                [
+                    (json.dumps({"type": "key", "key": "inactive"}), 0, 2),
+                    (json.dumps({"type": "key", "key": "db-secret"}), 1, 1),
+                ],
+            )
+            connection.commit()
+            connection.close()
+            with mock.patch.dict("os.environ", {"OPENCODE_GO_API_KEY": ""}):
+                self.assertEqual(MODULE.opencode_api_key(auth), "db-secret")
 
     def test_opencode_go_usage_preserves_all_published_windows(self) -> None:
         result = MODULE.parse_opencode_usage(

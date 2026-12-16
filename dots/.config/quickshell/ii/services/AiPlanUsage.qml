@@ -222,7 +222,7 @@ Singleton {
         case "antigravity": return "material-symbols_antigravity.svg";
         case "zai": return "Zai.png";
         case "kimi": return "MoonshotAI.png";
-        case "opencode": return "opencode-logo-light.svg";
+        case "opencode": return "opencode-symbolic.svg";
         case "openrouter": return "openrouter-symbolic.svg";
         default: return "material-symbols_antigravity.svg";
         }

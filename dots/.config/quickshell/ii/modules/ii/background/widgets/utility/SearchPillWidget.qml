@@ -76,7 +76,7 @@ AbstractBackgroundWidget {
         if (logo === "openai") return "ai-openai-symbolic.svg";
         if (logo === "claude") return "bootstrap_claude.svg";
         if (logo === "deepseek") return "deepseek-symbolic.svg";
-        if (logo === "opencode") return "opencode-logo-light.svg";
+        if (logo === "opencode") return "opencode-symbolic.svg";
         if (logo === "ollama") return "ollama-symbolic.svg";
         if (logo === "mistral") return "mistral-symbolic.svg";
         if (logo === "openrouter") return "openrouter-symbolic.svg";
