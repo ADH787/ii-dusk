@@ -91,11 +91,18 @@ Item {
                         Rectangle {
                             id: piece
                             required property var modelData
+                            required property int index
+                            readonly property bool isTop: piece.index === barColumn.pieces.length - 1
+                            readonly property bool isBottom: piece.index === 0
+                            readonly property real edgeRadius: Math.min(stack.width / 2, Math.max(0, piece.height / 2))
 
                             width: stack.width
                             height: Math.max(0, piece.modelData.height)
                             y: stack.height - piece.modelData.offset - piece.modelData.height
-                            radius: Math.min(3, height / 2)
+                            topLeftRadius: piece.isTop ? piece.edgeRadius : 0
+                            topRightRadius: piece.isTop ? piece.edgeRadius : 0
+                            bottomLeftRadius: piece.isBottom ? piece.edgeRadius : 0
+                            bottomRightRadius: piece.isBottom ? piece.edgeRadius : 0
                             color: piece.modelData.segment?.tag
                                 ? PanadoroStyle.tagColor(piece.modelData.segment.tag)
                                 : root.colFallback

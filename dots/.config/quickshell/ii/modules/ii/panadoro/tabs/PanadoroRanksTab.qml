@@ -33,8 +33,15 @@ Item {
     readonly property var periods: [
         { id: "day", label: Translation.tr("Today") },
         { id: "week", label: Translation.tr("Week") },
-        { id: "month", label: Translation.tr("Month") }
+        { id: "month", label: Translation.tr("Month") },
+        { id: "all", label: Translation.tr("All time") }
     ]
+    function periodLabel(key): string {
+        if (key === "day") return Translation.tr("today");
+        if (key === "month") return Translation.tr("this month");
+        if (key === "all") return Translation.tr("all time");
+        return Translation.tr("this week");
+    }
     readonly property var ranked: {
         const key = root.period;
         const rows = [];
@@ -287,8 +294,8 @@ Item {
                         Layout.preferredHeight: podiumCard.rank === 1 ? 190 : podiumCard.rank === 2 ? 168 : 158
                         radius: PanadoroStyle.radiusLarge
                         color: String(podiumCard.entry.uid) === String(PanadoroService.authUid)
-                            ? ColorUtils.mix(PanadoroStyle.colSurface, PanadoroStyle.colPrimary, 0.14)
-                            : ColorUtils.mix(PanadoroStyle.colSurface, podiumCard.medal, 0.08)
+                            ? ColorUtils.mix(PanadoroStyle.colPrimary, PanadoroStyle.colSurface, 0.14)
+                            : ColorUtils.mix(podiumCard.medal, PanadoroStyle.colSurface, 0.10)
 
                         StaggeredEntrance {
                             index: podiumCard.rank
@@ -323,7 +330,7 @@ Item {
 
                                 StyledText {
                                     anchors.centerIn: parent
-                                    text: root.initials(podiumCard.entry.displayName)
+                                    text: root.initials(podiumCard.entry.name)
                                     font.family: PanadoroStyle.fontNumbers
                                     font.variableAxes: PanadoroStyle.axesDigitsBold
                                     font.pixelSize: podiumCard.rank === 1 ? 15 : 12
@@ -334,7 +341,7 @@ Item {
                             StyledText {
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignHCenter
-                                text: String(podiumCard.entry.displayName ?? "")
+                                text: String(podiumCard.entry.name ?? "")
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.WordWrap
                                 maximumLineCount: 2
@@ -355,8 +362,7 @@ Item {
 
                             StyledText {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: root.period === "day" ? Translation.tr("today")
-                                    : root.period === "month" ? Translation.tr("this month") : Translation.tr("this week")
+                                text: root.periodLabel(root.period)
                                 font.pixelSize: PanadoroStyle.textSmall
                                 color: PanadoroStyle.colSubtext
                             }
@@ -419,7 +425,7 @@ Item {
                     implicitHeight: 68
                     radius: PanadoroStyle.radiusNormal
                     color: rankRow.you
-                        ? ColorUtils.mix(PanadoroStyle.colSurface, rankRow.accent, 0.16)
+                        ? ColorUtils.mix(rankRow.accent, PanadoroStyle.colSurface, 0.16)
                         : PanadoroStyle.colSurface
 
                     StaggeredEntrance {
@@ -519,9 +525,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: Translation.tr("%1 public tags · %2")
                                     .arg(String(Array.from(modelData.tags ?? []).length))
-                                    .arg(root.period === "day" ? Translation.tr("today")
-                                        : root.period === "month" ? Translation.tr("this month")
-                                        : Translation.tr("this week"))
+                                    .arg(root.periodLabel(root.period))
                                 elide: Text.ElideRight
                                 font.pixelSize: PanadoroStyle.textSmall
                                 color: PanadoroStyle.colSubtext
@@ -678,7 +682,7 @@ Item {
                     StyledText {
                         Layout.fillWidth: true
                         Layout.bottomMargin: PanadoroStyle.gapSmall
-                        text: Translation.tr("Flip a tag on to share its focus time for today, this week and this month.")
+                        text: Translation.tr("Flip a tag on to share its focus time for today, this week, this month and all time.")
                         wrapMode: Text.WordWrap
                         font.pixelSize: PanadoroStyle.textSmall
                         color: PanadoroStyle.colSubtext

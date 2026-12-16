@@ -18,14 +18,23 @@ Rectangle {
 
     property var habit: root.modelData
 
-    property bool showProgress: Number(root.habit?.target ?? 1) > 1
-    readonly property bool done: PanadoroService.habitDone(root.habit)
-    readonly property real progress: PanadoroService.habitProgress(root.habit)
+    readonly property bool weekly: PanadoroService.habitIsWeekly(root.habit)
+    property bool showProgress: root.weekly || Number(root.habit?.target ?? 1) > 1
+    readonly property bool done: PanadoroService.habitDoneEffective(root.habit)
+    readonly property real progress: root.weekly
+        ? PanadoroService.weekHabitProgress(root.habit)
+        : PanadoroService.habitProgress(root.habit)
     readonly property var category: PanadoroService.categoryById(root.habit?.categoryId ?? "")
     readonly property color colAccent: PanadoroStyle.categoryColor(root.category)
     readonly property color colContainer: PanadoroStyle.categoryContainer(root.category)
     readonly property color colOn: PanadoroStyle.categoryOn(root.category)
-    readonly property int streak: PanadoroService.currentStreak(root.habit)
+    readonly property int streak: root.weekly
+        ? PanadoroService.weeklyStreak(root.habit)
+        : PanadoroService.currentStreak(root.habit)
+    readonly property int weekDoneCount: root.weekly
+        ? PanadoroService.weekDoneDays(root.habit, PanadoroService.weekStartOf(), PanadoroService.todayKey)
+        : 0
+    readonly property int weekQuota: Math.max(1, Number(root.habit?.weeklyTimes ?? 0))
     readonly property int value: PanadoroService.habitValue(root.habit?.id ?? "", PanadoroService.todayKey)
     readonly property int target: Math.max(1, Number(root.habit?.target ?? 1))
     readonly property int weekCellSize: root.width >= 560 ? 36 : root.width >= 420 ? 30 : 22
@@ -126,9 +135,11 @@ Rectangle {
 
                 StyledText {
                     Layout.fillWidth: true
-                    text: root.showProgress
-                        ? Translation.tr("%1 of %2 %3").arg(String(root.value)).arg(String(root.target)).arg(String(root.habit?.unit ?? ""))
-                        : (root.done ? Translation.tr("Done today") : Translation.tr("Not yet"))
+                    text: root.weekly
+                        ? Translation.tr("%1 of %2 days this week").arg(String(root.weekDoneCount)).arg(String(root.weekQuota))
+                        : (root.showProgress
+                            ? Translation.tr("%1 of %2 %3").arg(String(root.value)).arg(String(root.target)).arg(String(root.habit?.unit ?? ""))
+                            : (root.done ? Translation.tr("Done today") : Translation.tr("Not yet")))
                     horizontalAlignment: Text.AlignRight
                     font.pixelSize: PanadoroStyle.textSmall
                     color: root.done ? root.colAccent : PanadoroStyle.colSubtext

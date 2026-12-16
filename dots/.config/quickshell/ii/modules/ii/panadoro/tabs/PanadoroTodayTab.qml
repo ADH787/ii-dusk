@@ -31,10 +31,10 @@ Item {
             ? PanadoroService.todayHabits
             : PanadoroService.todayHabits.filter(habit => String(habit.categoryId) === root.selectedCategory);
         const showDone = Persistent.states.panadoro?.showCompleted ?? true;
-        return showDone ? list : list.filter(habit => !PanadoroService.habitDone(habit));
+        return showDone ? list : list.filter(habit => !PanadoroService.habitDoneEffective(habit));
     }
 
-    readonly property int doneCount: root.visibleHabits.filter(habit => PanadoroService.habitDone(habit)).length
+    readonly property int doneCount: root.visibleHabits.filter(habit => PanadoroService.habitDoneEffective(habit)).length
     readonly property int totalCount: root.visibleHabits.length
     readonly property real progress: root.totalCount > 0 ? root.doneCount / root.totalCount : 0
     readonly property string greeting: {

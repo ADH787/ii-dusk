@@ -125,6 +125,14 @@ Singleton {
         return out;
     }
 
+    /** The date key of the week [key] belongs to (defaults to today). */
+    function weekStartOf(key) {
+        const date = root.dateFromKey(key ?? root.todayKey);
+        const offset = (Persistent.states.panadoro?.weekStartMonday ?? true)
+            ? (date.getDay() + 6) % 7 : date.getDay();
+        return root.addDays(root.dateKey(date), -offset);
+    }
+
     // ── Identity / plumbing ─────────────────────────────────────────────
     function ensureDeviceId() {
         let id = String(Persistent.states.panadoro?.deviceId ?? "");
@@ -310,17 +318,71 @@ Singleton {
         }
     }
 
+    function normalizeHabit(item) {
+        const habit = Object.assign({}, item);
+        habit.name = String(habit.name ?? "").trim() || "New habit";
+        habit.icon = String(habit.icon ?? "").trim() || "check_circle";
+        let days = Array.isArray(habit.days) ? habit.days.map(Number) : [0, 1, 2, 3, 4, 5, 6];
+        days = Array.from(new Set(days.filter(day => day >= 0 && day <= 6 && Number.isInteger(day))));
+        habit.days = days.length > 0 ? days.sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6];
+        habit.target = Math.max(1, Number(habit.target ?? 1) || 1);
+        habit.unit = String(habit.unit ?? "").trim() || "times";
+        habit.time = String(habit.time ?? "");
+        habit.note = String(habit.note ?? "");
+        habit.weeklyTimes = Math.max(0, Math.min(7, Number(habit.weeklyTimes ?? 0) || 0));
+        return habit;
+    }
+
+    function normalizeTask(item) {
+        const task = Object.assign({}, item);
+        task.title = String(task.title ?? "").trim() || "New task";
+        task.priority = Math.max(0, Math.min(2, Number(task.priority ?? 0) || 0));
+        const seen = {};
+        task.subtasks = Array.from(task.subtasks ?? [])
+            .filter(sub => sub && String(sub.title ?? "").trim().length > 0)
+            .map(sub => ({
+                id: String(sub.id ?? root.newId("sub")),
+                title: String(sub.title ?? "").trim(),
+                done: sub.done === true,
+                updatedAt: Number(sub.updatedAt ?? Date.now())
+            }))
+            .filter(sub => {
+                if (seen[sub.id])
+                    return false;
+                seen[sub.id] = true;
+                return true;
+            });
+        return task;
+    }
+
+    function normalizeTagFull(item) {
+        const tag = root.normalizeTag(item);
+        tag.name = String(tag.name ?? "").trim() || "New tag";
+        tag.accent = String(tag.accent ?? "").trim() || "primary";
+        tag.color = String(tag.color ?? "");
+        tag.shape = String(tag.shape ?? "").trim() || "Cookie7Sided";
+        tag.icon = String(tag.icon ?? "").trim() || "local_fire_department";
+        tag.focusMinutes = Math.max(1, Math.min(1440, Number(tag.focusMinutes ?? 25) || 25));
+        tag.breakMinutes = Math.max(1, Math.min(1440, Number(tag.breakMinutes ?? 5) || 5));
+        tag.longBreakMinutes = Math.max(1, Math.min(1440, Number(tag.longBreakMinutes ?? 15) || 15));
+        tag.cycles = Math.max(1, Math.min(99, Number(tag.cycles ?? 4) || 4));
+        tag.autoStartBreak = tag.autoStartBreak !== false;
+        tag.autoStartFocus = tag.autoStartFocus === true;
+        return tag;
+    }
+
     function normalizeStore(raw) {
         const data = raw && typeof raw === "object" ? raw : {};
         return {
             version: Number(data.version ?? root.dataVersion) || root.dataVersion,
-            habits: root.dedupeList(data.habits),
-            entries: root.dedupeList(data.entries),
-            tasks: root.dedupeList(data.tasks),
+            habits: root.dedupeList(data.habits).map(root.normalizeHabit),
+            entries: root.dedupeList(data.entries)
+                .filter(entry => String(entry.habitId ?? "").length > 0 && String(entry.date ?? "").length > 0),
+            tasks: root.dedupeList(data.tasks).map(root.normalizeTask),
             categories: Array.isArray(data.categories)
                 ? root.dedupeList(data.categories) : root.defaultCategories(),
             tags: Array.isArray(data.tags)
-                ? root.dedupeList(data.tags).map(root.normalizeTag) : root.defaultTags(),
+                ? root.dedupeList(data.tags).map(root.normalizeTagFull) : root.defaultTags(),
             focusSessions: root.sortSessions(root.dedupeList(data.focusSessions)),
             timer: data.timer && typeof data.timer === "object" ? data.timer : null,
             leaderboard: data.leaderboard && typeof data.leaderboard === "object"
@@ -504,11 +566,111 @@ Singleton {
         return Math.max(0, Math.min(1, root.habitValue(habit.id, date ?? root.todayKey) / target));
     }
 
+    function habitIsWeekly(habit) {
+        return Number(habit?.weeklyTimes ?? 0) > 0;
+    }
+
     function scheduledOn(habit, date) {
         if (!habit)
             return false;
-        const days = Array.isArray(habit.days) ? habit.days : [0, 1, 2, 3, 4, 5, 6];
+        // A weekly-quota habit is doable on any day it pleases.
+        if (root.habitIsWeekly(habit))
+            return true;
+        const days = Array.isArray(habit.days) ? habit.days.map(Number) : [0, 1, 2, 3, 4, 5, 6];
         return days.includes(root.weekdayOf(date ?? root.todayKey));
+    }
+
+    /** Days of one week (starting at [weekStart]) on which the habit was done. */
+    function weekDoneDays(habit, weekStart, untilKey) {
+        if (!habit)
+            return 0;
+        let count = 0;
+        for (let i = 0; i < 7; i++) {
+            const key = root.addDays(weekStart, i);
+            if (untilKey && key > untilKey)
+                break;
+            if (root.habitDone(habit, key))
+                count++;
+        }
+        return count;
+    }
+
+    /** Progress toward this week's quota, for the row and its strip. */
+    function weekHabitProgress(habit, date) {
+        if (!habit)
+            return 0;
+        const quota = Math.max(1, Number(habit.weeklyTimes ?? 1));
+        return Math.max(0, Math.min(1,
+            root.weekDoneDays(habit, root.weekStartOf(date ?? root.todayKey)) / quota));
+    }
+
+    /** Done for today's purposes: a weekly habit counts once its week quota is met. */
+    function habitDoneEffective(habit, date) {
+        if (!habit)
+            return false;
+        if (!root.habitIsWeekly(habit))
+            return root.habitDone(habit, date ?? root.todayKey);
+        if (root.habitDone(habit, date ?? root.todayKey))
+            return true;
+        return root.weekDoneDays(habit, root.weekStartOf()) >= Number(habit.weeklyTimes);
+    }
+
+    /**
+     * The weekly flame: it counts days, like the daily streak, but it never
+     * resets mid-week — every day done this week keeps it alive, and only the
+     * end of a week that missed its quota cuts it to zero.
+     */
+    function weeklyStreak(habit) {
+        if (!habit)
+            return 0;
+        const quota = Math.max(1, Number(habit.weeklyTimes ?? 1));
+        const currentStart = root.weekStartOf();
+        let streak = root.weekDoneDays(habit, currentStart, root.todayKey);
+        let cursor = root.addDays(currentStart, -7);
+        let guard = 0;
+        while (guard++ < 400) {
+            const days = root.weekDoneDays(habit, cursor);
+            if (days >= quota) {
+                streak += days;
+                cursor = root.addDays(cursor, -7);
+            } else {
+                break;
+            }
+        }
+        return streak;
+    }
+
+    /** The highest the weekly thread ever grew before a missed week reset it. */
+    function weeklyBestStreak(habit) {
+        if (!habit)
+            return 0;
+        const quota = Math.max(1, Number(habit.weeklyTimes ?? 1));
+        const currentStart = root.weekStartOf();
+        let earliest = currentStart;
+        for (const entry of root.activeEntries) {
+            if (String(entry.habitId) === String(habit.id) && String(entry.date ?? "") < earliest)
+                earliest = String(entry.date);
+        }
+        if (Number(habit.createdAt ?? 0) > 0) {
+            const created = root.dateKey(new Date(Number(habit.createdAt)));
+            if (created < earliest)
+                earliest = created;
+        }
+        let cursor = root.weekStartOf(earliest);
+        let running = 0;
+        let best = 0;
+        let guard = 0;
+        while (cursor <= currentStart && guard++ < 1000) {
+            const days = cursor === currentStart
+                ? root.weekDoneDays(habit, cursor, root.todayKey)
+                : root.weekDoneDays(habit, cursor);
+            running += days;
+            best = Math.max(best, running);
+            if (cursor !== currentStart && days < quota)
+                running = 0;
+            cursor = root.addDays(cursor, 7);
+        }
+        return Math.max(best, root.weeklyStreak(habit));
     }
 
     function setHabitEntry(habitId, date, value) {
@@ -568,7 +730,7 @@ Singleton {
         const due = root.todayHabits;
         if (due.length === 0)
             return;
-        const done = due.filter(habit => root.habitDone(habit)).length;
+        const done = due.filter(habit => root.habitDoneEffective(habit)).length;
         if (done >= due.length && root._celebratedDate !== root.todayKey) {
             root._celebratedDate = root.todayKey;
             root.allHabitsCompleted(root.habitById(habitId));
@@ -577,7 +739,7 @@ Singleton {
 
     function createHabit(draft) {
         const data = draft ?? {};
-        const habit = root.stamp({
+        const habit = root.stamp(root.normalizeHabit({
             id: root.newId("habit"),
             name: String(data.name ?? "").trim() || Translation.tr("New habit"),
             icon: String(data.icon ?? "check_circle"),
@@ -587,9 +749,10 @@ Singleton {
             target: Math.max(1, Number(data.target ?? 1)),
             unit: String(data.unit ?? Translation.tr("times")),
             note: String(data.note ?? ""),
+            weeklyTimes: Math.max(0, Math.min(7, Number(data.weeklyTimes ?? 0) || 0)),
             createdAt: Date.now(),
             deleted: false
-        });
+        }));
         root.habits = root.habits.concat([habit]);
         root.revision++;
         root.saveSoon();
@@ -603,7 +766,7 @@ Singleton {
             if (String(item.id) !== String(id))
                 return item;
             found = true;
-            return root.stamp(Object.assign({}, item, changes ?? {}));
+            return root.stamp(root.normalizeHabit(Object.assign({}, item, changes ?? {})));
         });
         if (found) {
             root.revision++;
@@ -715,11 +878,44 @@ Singleton {
         }));
     }
 
+    /** Twelve weeks of week-aligned check-ins, optionally for one habit. */
+    function habitHeatmapWeeks(weeks, habitId) {
+        const count = Math.max(1, Number(weeks ?? 12));
+        const offset = root.weekStartOffset();
+        const start = root.addDays(root.todayKey, -offset - (count - 1) * 7);
+        const wanted = String(habitId ?? "");
+        const tracked = wanted.length > 0
+            ? root.activeHabits.filter(habit => String(habit.id) === wanted)
+            : root.activeHabits;
+        const targets = {};
+        for (const habit of tracked)
+            targets[String(habit.id)] = Math.max(1, Number(habit.target ?? 1));
+        const done = {};
+        for (const entry of root.activeEntries) {
+            const target = targets[String(entry.habitId)];
+            if (target === undefined)
+                continue;
+            if (Number(entry.value ?? 0) >= target)
+                done[String(entry.habitId) + "|" + String(entry.date)] = true;
+        }
+        const out = [];
+        for (let i = 0; i < count * 7; i++) {
+            const key = root.addDays(start, i);
+            let value = 0;
+            for (const habit of tracked) {
+                if (done[String(habit.id) + "|" + key])
+                    value++;
+            }
+            out.push({ date: key, value: value, future: key > root.todayKey });
+        }
+        return out;
+    }
+
     readonly property var todayHabits: root.activeHabits
         .filter(habit => root.scheduledOn(habit, root.todayKey))
         .sort((a, b) => String(a.time ?? "99:99").localeCompare(String(b.time ?? "99:99")))
     readonly property int todayHabitsTotal: root.todayHabits.length
-    readonly property int todayHabitsDone: root.todayHabits.filter(habit => root.habitDone(habit)).length
+    readonly property int todayHabitsDone: root.todayHabits.filter(habit => root.habitDoneEffective(habit)).length
     readonly property real todayHabitsProgress: root.todayHabitsTotal > 0 ? root.todayHabitsDone / root.todayHabitsTotal : 0
 
     function categoryById(id) {
@@ -1186,12 +1382,22 @@ Singleton {
         root.syncSoon();
     }
 
+    /**
+     * Restart the phase on the clock without advancing the cycle: a focus
+     * session at cycle 2 stays the second focus session (same phase, same
+     * cycle, same note and tag), just back at full duration and paused.
+     */
     function resetTimer() {
         if (!root.timer)
             return;
         const current = root.timer;
+        const phase = String(current.phase ?? "focus");
+        const cycle = Math.max(0, Number(current.cycle ?? 0));
         root.finalizeSession(current, false);
-        root.timer = root.makeTimer(current.tagId, current.phase, current.cycle, false);
+        const fresh = root.makeTimer(current.tagId, phase, cycle, false);
+        fresh.note = String(current.note ?? "");
+        fresh.taskId = String(current.taskId ?? "");
+        root.timer = fresh;
         root.timerTick++;
         root.revision++;
         root.saveNow();
@@ -1340,64 +1546,159 @@ Singleton {
     }
 
     // ── Focus statistics ────────────────────────────────────────────────
+    /**
+     * Splits a finished session at every local midnight it crosses so each
+     * day is credited with the part that actually happened on it. Paused time
+     * is spread proportionally over the wall-clock span, and the parts always
+     * add back up to the recorded durationSec.
+     */
+    function splitSessionByDay(session) {
+        const duration = Math.max(0, Number(session?.durationSec ?? 0));
+        if (duration <= 0)
+            return [];
+        const start = Number(session?.startedAt ?? 0);
+        const end = Number(session?.endedAt ?? 0);
+        if (start <= 0 || end <= start)
+            return [{ key: root.dateKey(new Date(end)), start: end, end: end, seconds: duration }];
+        const startKey = root.dateKey(new Date(start));
+        const endKey = root.dateKey(new Date(end));
+        if (startKey === endKey)
+            return [{ key: startKey, start: start, end: end, seconds: duration }];
+        const bounds = [start];
+        let cursor = new Date(start);
+        cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+        while (cursor.getTime() < end) {
+            bounds.push(cursor.getTime());
+            cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+        }
+        bounds.push(end);
+        const wallTotal = end - start;
+        const out = [];
+        let allocated = 0;
+        for (let i = 0; i < bounds.length - 1; i++) {
+            const partStart = bounds[i];
+            const partEnd = bounds[i + 1];
+            let seconds;
+            if (i === bounds.length - 2) {
+                seconds = duration - allocated;
+            } else {
+                seconds = Math.floor((duration * (partEnd - partStart)) / wallTotal);
+                allocated += seconds;
+            }
+            out.push({ key: root.dateKey(new Date(partStart)), start: partStart, end: partEnd, seconds: seconds });
+        }
+        return out;
+    }
+
+    /** A row that counts as a session: finished, or at least half completed. */
+    function countsAsSession(session) {
+        const planned = Math.max(1, Number(session?.plannedSec ?? 1));
+        return session?.completed === true
+            || Number(session?.durationSec ?? 0) >= Math.floor((planned + 1) / 2);
+    }
+
     function sessionsInRange(days, phase) {
         const start = root.dateFromKey(root.addDays(root.todayKey, -(Math.max(1, Number(days ?? 7)) - 1)));
         const startMs = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
         return root.activeSessions.filter(session => {
-            if (phase && String(session.phase) !== String(phase))
+            if (phase && String(session.phase ?? "") !== String(phase))
                 return false;
-            return Number(session.endedAt ?? 0) >= startMs;
+            if (Number(session.endedAt ?? 0) < startMs)
+                return false;
+            return root.countsAsSession(session);
         });
     }
 
     function secondsInRange(days, phase) {
-        return root.sessionsInRange(days, phase)
-            .reduce((total, session) => total + Math.max(0, Number(session.durationSec ?? 0)), 0);
+        const keys = root.lastNDays(Math.max(1, Number(days ?? 7)));
+        const wanted = {};
+        for (const key of keys)
+            wanted[key] = true;
+        let total = 0;
+        for (const session of root.activeSessions) {
+            if (phase && String(session.phase ?? "") !== String(phase))
+                continue;
+            for (const part of root.splitSessionByDay(session)) {
+                if (wanted[part.key])
+                    total += Math.max(0, Number(part.seconds ?? 0));
+            }
+        }
+        return total;
     }
 
     function focusMinutesInRange(days) {
         return Math.round(root.secondsInRange(days, "focus") / 60);
     }
 
+    function sessionSecondsOn(session, key) {
+        let total = 0;
+        for (const part of root.splitSessionByDay(session)) {
+            if (part.key === key)
+                total += Math.max(0, Number(part.seconds ?? 0));
+        }
+        return total;
+    }
+
     readonly property int todayFocusSeconds: {
         root.revision;
-        return root.activeSessions
-            .filter(session => String(session.phase) === "focus" && root.dateKey(new Date(Number(session.endedAt ?? 0))) === root.todayKey)
-            .reduce((total, session) => total + Math.max(0, Number(session.durationSec ?? 0)), 0);
+        let total = 0;
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            total += root.sessionSecondsOn(session, root.todayKey);
+        }
+        return Math.round(total);
     }
-    readonly property int todayFocusMinutes: Math.round(root.todayFocusSeconds / 60)
+    readonly property int todayFocusMinutes: {
+        root.revision;
+        return Math.round(root.todayFocusSeconds / 60);
+    }
     readonly property int todayFocusSessions: {
         root.revision;
-        return root.activeSessions.filter(session => String(session.phase) === "focus"
-            && root.dateKey(new Date(Number(session.endedAt ?? 0))) === root.todayKey).length;
+        return root.activeSessions.filter(session => String(session.phase ?? "") === "focus"
+            && root.splitSessionByDay(session).some(part => part.key === root.todayKey)).length;
     }
     readonly property int weekFocusMinutes: {
         root.revision;
         const days = root.thisWeekDays();
-        return Math.round(root.activeSessions
-            .filter(session => String(session.phase) === "focus"
-                && days.includes(root.dateKey(new Date(Number(session.endedAt ?? 0)))))
-            .reduce((total, session) => total + Number(session.durationSec ?? 0), 0) / 60);
+        const wanted = {};
+        for (const key of days)
+            wanted[key] = true;
+        let total = 0;
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            for (const part of root.splitSessionByDay(session)) {
+                if (wanted[part.key])
+                    total += Math.max(0, Number(part.seconds ?? 0));
+            }
+        }
+        return Math.round(total / 60);
     }
     readonly property int totalFocusMinutes: {
         root.revision;
-        return Math.round(root.activeSessions
-            .filter(session => String(session.phase) === "focus")
-            .reduce((total, session) => total + Number(session.durationSec ?? 0), 0) / 60);
+        let total = 0;
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") === "focus")
+                total += Math.max(0, Number(session.durationSec ?? 0));
+        }
+        return Math.round(total / 60);
     }
 
     function focusStreak() {
-        const days = {};
+        const perDay = {};
         for (const session of root.activeSessions) {
-            if (String(session.phase) !== "focus" || Number(session.durationSec ?? 0) < 30)
+            if (String(session.phase ?? "") !== "focus")
                 continue;
-            days[root.dateKey(new Date(Number(session.endedAt ?? 0)))] = true;
+            for (const part of root.splitSessionByDay(session)) {
+                perDay[part.key] = (perDay[part.key] ?? 0) + Math.max(0, Number(part.seconds ?? 0));
+            }
         }
         let cursor = root.todayKey;
-        if (!days[cursor])
+        if (!(perDay[cursor] >= 30))
             cursor = root.addDays(cursor, -1);
         let streak = 0;
-        while (days[cursor] && streak < 3650) {
+        while (perDay[cursor] >= 30 && streak < 3650) {
             streak++;
             cursor = root.addDays(cursor, -1);
         }
@@ -1405,9 +1706,21 @@ Singleton {
     }
 
     function tagSecondsInRange(tagId, days) {
-        return root.sessionsInRange(days, "focus")
-            .filter(session => String(session.tagId ?? "") === String(tagId ?? ""))
-            .reduce((total, session) => total + Math.max(0, Number(session.durationSec ?? 0)), 0);
+        const keys = root.lastNDays(Math.max(1, Number(days ?? 7)));
+        const wanted = {};
+        for (const key of keys)
+            wanted[key] = true;
+        let total = 0;
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus"
+                || String(session.tagId ?? "") !== String(tagId ?? ""))
+                continue;
+            for (const part of root.splitSessionByDay(session)) {
+                if (wanted[part.key])
+                    total += Math.max(0, Number(part.seconds ?? 0));
+            }
+        }
+        return total;
     }
 
     function tagTodayMinutes(tagId) {
@@ -1422,9 +1735,13 @@ Singleton {
     function tagStreak(tagId) {
         const dates = {};
         for (const session of root.activeSessions) {
-            if (String(session.phase) !== "focus" || String(session.tagId ?? "") !== String(tagId ?? ""))
+            if (String(session.phase ?? "") !== "focus"
+                || String(session.tagId ?? "") !== String(tagId ?? ""))
                 continue;
-            dates[root.dateKey(new Date(Number(session.endedAt ?? 0)))] = true;
+            for (const part of root.splitSessionByDay(session)) {
+                if (Number(part.seconds ?? 0) > 0)
+                    dates[part.key] = true;
+            }
         }
         let key = root.todayKey;
         if (!dates[key])
@@ -1445,12 +1762,25 @@ Singleton {
     }
 
     function tagStats(days) {
+        const keys = root.lastNDays(Math.max(1, Number(days ?? 7)));
+        const wanted = {};
+        for (const key of keys)
+            wanted[key] = true;
         const totals = {};
-        for (const session of root.sessionsInRange(days, "focus")) {
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            let seconds = 0;
+            for (const part of root.splitSessionByDay(session)) {
+                if (wanted[part.key])
+                    seconds += Math.max(0, Number(part.seconds ?? 0));
+            }
+            if (seconds <= 0)
+                continue;
             const id = String(session.tagId ?? "");
             if (!totals[id])
                 totals[id] = { tagId: id, seconds: 0, sessions: 0 };
-            totals[id].seconds += Math.max(0, Number(session.durationSec ?? 0));
+            totals[id].seconds += seconds;
             totals[id].sessions++;
         }
         const allSeconds = Math.max(1, root.secondsInRange(days, "focus"));
@@ -1478,13 +1808,18 @@ Singleton {
         for (const key of keys)
             index[key] = { date: key, label: root.shortWeekday(key), focus: 0, breaks: 0 };
         for (const session of root.activeSessions) {
-            const key = root.dateKey(new Date(Number(session.endedAt ?? 0)));
-            if (!index[key])
+            const isFocus = String(session.phase ?? "") === "focus";
+            if (phase && String(session.phase ?? "") !== String(phase))
                 continue;
-            if (String(session.phase) === "focus")
-                index[key].focus += Math.max(0, Number(session.durationSec ?? 0));
-            else
-                index[key].breaks += Math.max(0, Number(session.durationSec ?? 0));
+            for (const part of root.splitSessionByDay(session)) {
+                const day = index[part.key];
+                if (!day)
+                    continue;
+                if (isFocus)
+                    day.focus += Math.max(0, Number(part.seconds ?? 0));
+                else
+                    day.breaks += Math.max(0, Number(part.seconds ?? 0));
+            }
         }
         return keys.map(key => index[key]);
     }
@@ -1504,20 +1839,22 @@ Singleton {
                 segments: []
             };
         for (const session of root.activeSessions) {
-            if (String(session.phase) !== "focus")
-                continue;
-            const key = root.dateKey(new Date(Number(session.endedAt ?? 0)));
-            const day = index[key];
-            if (!day)
+            if (String(session.phase ?? "") !== "focus")
                 continue;
             const tagId = String(session.tagId ?? "");
-            let segment = day.segments.find(item => item.tagId === tagId);
-            if (!segment) {
-                segment = { tagId: tagId, tag: root.tagById(tagId), seconds: 0 };
-                day.segments.push(segment);
+            for (const part of root.splitSessionByDay(session)) {
+                const day = index[part.key];
+                if (!day)
+                    continue;
+                let segment = day.segments.find(item => item.tagId === tagId);
+                if (!segment) {
+                    segment = { tagId: tagId, tag: root.tagById(tagId), seconds: 0 };
+                    day.segments.push(segment);
+                }
+                const seconds = Math.max(0, Number(part.seconds ?? 0));
+                segment.seconds += seconds;
+                day.total += seconds;
             }
-            segment.seconds += Math.max(0, Number(session.durationSec ?? 0));
-            day.total += Math.max(0, Number(session.durationSec ?? 0));
         }
         for (const key of keys)
             index[key].segments.sort((a, b) => b.seconds - a.seconds);
@@ -1543,16 +1880,15 @@ Singleton {
     }
 
     function focusHeatmap(days) {
-        return root.lastNDays(Math.max(7, Number(days ?? 84))).map(key => {
-            let value = 0;
-            for (const session of root.activeSessions) {
-                if (String(session.phase) !== "focus")
-                    continue;
-                if (root.dateKey(new Date(Number(session.endedAt ?? 0))) === key)
-                    value += Math.max(0, Number(session.durationSec ?? 0));
-            }
-            return { date: key, value: value };
-        });
+        const keys = root.lastNDays(Math.max(7, Number(days ?? 84)));
+        const totals = {};
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            for (const part of root.splitSessionByDay(session))
+                totals[part.key] = (totals[part.key] ?? 0) + Math.max(0, Number(part.seconds ?? 0));
+        }
+        return keys.map(key => ({ date: key, value: totals[key] ?? 0 }));
     }
 
     /**
@@ -1565,19 +1901,19 @@ Singleton {
         const offset = root.weekStartOffset();
         const start = root.addDays(root.todayKey, -offset - (count - 1) * 7);
         const wantedTag = String(tagId ?? "");
+        const totals = {};
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            if (wantedTag.length > 0 && String(session.tagId ?? "") !== wantedTag)
+                continue;
+            for (const part of root.splitSessionByDay(session))
+                totals[part.key] = (totals[part.key] ?? 0) + Math.max(0, Number(part.seconds ?? 0));
+        }
         const out = [];
         for (let i = 0; i < count * 7; i++) {
             const key = root.addDays(start, i);
-            let value = 0;
-            for (const session of root.activeSessions) {
-                if (String(session.phase) !== "focus")
-                    continue;
-                if (wantedTag.length > 0 && String(session.tagId ?? "") !== wantedTag)
-                    continue;
-                if (root.dateKey(new Date(Number(session.endedAt ?? 0))) === key)
-                    value += Math.max(0, Number(session.durationSec ?? 0));
-            }
-            out.push({ date: key, value: value, future: key > root.todayKey });
+            out.push({ date: key, value: totals[key] ?? 0, future: key > root.todayKey });
         }
         return out;
     }
@@ -1589,10 +1925,39 @@ Singleton {
             { id: "afternoon", label: Translation.tr("Afternoon"), range: "12–18", seconds: 0 },
             { id: "evening", label: Translation.tr("Evening"), range: "18–24", seconds: 0 }
         ];
-        for (const session of root.sessionsInRange(days, "focus")) {
-            const hour = new Date(Number(session.startedAt ?? session.endedAt ?? 0)).getHours();
-            const index = Math.max(0, Math.min(3, Math.floor(hour / 6)));
-            buckets[index].seconds += Math.max(0, Number(session.durationSec ?? 0));
+        const keys = root.lastNDays(Math.max(1, Number(days ?? 7)));
+        const wanted = {};
+        for (const key of keys)
+            wanted[key] = true;
+        for (const session of root.activeSessions) {
+            if (String(session.phase ?? "") !== "focus")
+                continue;
+            for (const part of root.splitSessionByDay(session)) {
+                if (!wanted[part.key])
+                    continue;
+                // A part never crosses midnight, but it can cross a six-hour
+                // boundary; share the part's seconds out over its slices so a
+                // session that drifts past midnight lands in the right bucket.
+                const wall = Math.max(1, part.end - part.start);
+                let cursor = part.start;
+                let allocated = 0;
+                while (cursor < part.end) {
+                    const local = new Date(cursor);
+                    const dayStart = new Date(local.getFullYear(), local.getMonth(), local.getDate()).getTime();
+                    const index = Math.max(0, Math.min(3, Math.floor(local.getHours() / 6)));
+                    const boundary = dayStart + (index + 1) * 6 * 3600000;
+                    const sliceEnd = Math.min(boundary, part.end);
+                    let seconds;
+                    if (sliceEnd >= part.end) {
+                        seconds = part.seconds - allocated;
+                    } else {
+                        seconds = Math.floor((part.seconds * (sliceEnd - cursor)) / wall);
+                        allocated += seconds;
+                    }
+                    buckets[index].seconds += seconds;
+                    cursor = sliceEnd;
+                }
+            }
         }
         return buckets;
     }
@@ -1612,6 +1977,45 @@ Singleton {
         return best;
     }
 
+    /**
+     * Everything recorded so far, as a day count: the span from the earliest
+     * session, entry, habit or task to today, used by the "All time" range.
+     */
+    function daysBetweenKeys(fromKey, toKey) {
+        const a = String(fromKey ?? "").split("-").map(Number);
+        const b = String(toKey ?? "").split("-").map(Number);
+        if (a.length !== 3 || b.length !== 3)
+            return 0;
+        return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+    }
+
+    function allTimeDays() {
+        let earliest = "";
+        const consider = key => {
+            if (!key)
+                return;
+            if (earliest.length === 0 || key < earliest)
+                earliest = key;
+        };
+        for (const session of root.activeSessions) {
+            if (Number(session.endedAt ?? 0) > 0)
+                consider(root.dateKey(new Date(Number(session.endedAt))));
+        }
+        for (const entry of root.activeEntries)
+            consider(String(entry.date ?? ""));
+        for (const habit of root.activeHabits) {
+            if (Number(habit.createdAt ?? 0) > 0)
+                consider(root.dateKey(new Date(Number(habit.createdAt))));
+        }
+        for (const task of root.activeTasks) {
+            if (Number(task.createdAt ?? 0) > 0)
+                consider(root.dateKey(new Date(Number(task.createdAt))));
+        }
+        if (earliest.length === 0)
+            return 1;
+        return Math.max(1, Math.min(3660, root.daysBetweenKeys(earliest, root.todayKey) + 1));
+    }
+
     function recentSessions(limit) {
         return root.activeSessions.slice(0, Math.max(1, Number(limit ?? 8)));
     }
@@ -1629,6 +2033,27 @@ Singleton {
     function habitStats(days) {
         const list = root.lastNDays(Math.max(1, Number(days ?? 30)));
         return root.activeHabits.map(habit => {
+            if (root.habitIsWeekly(habit)) {
+                // A weekly habit is judged by weeks: the quota is due once per
+                // week and any day done in the range pulls the rate up.
+                const quota = Math.max(1, Number(habit.weeklyTimes ?? 1));
+                const weeks = new Set(list.map(key => root.weekStartOf(key))).size;
+                let done = 0;
+                for (const key of list) {
+                    if (root.habitDone(habit, key))
+                        done++;
+                }
+                const due = weeks * quota;
+                return {
+                    habit: habit,
+                    name: habit.name,
+                    due: due,
+                    done: done,
+                    rate: due > 0 ? Math.min(1, done / due) : 0,
+                    streak: root.weeklyStreak(habit),
+                    best: root.weeklyBestStreak(habit)
+                };
+            }
             let due = 0;
             let done = 0;
             for (const key of list) {
@@ -1714,8 +2139,8 @@ Singleton {
 
     function setDisplayName(value) {
         const clean = String(value ?? "").trim().slice(0, 40);
-        if (clean === root.displayName)
-            return;
+        // Re-saving always re-stamps, even for the same name: this is how a
+        // stale board row gets won back after another client reverted it.
         Persistent.states.panadoro.displayName = clean;
         Persistent.states.panadoro.displayNameUpdatedAt = Date.now();
         root.leaderboardSoon();
@@ -1785,17 +2210,22 @@ Singleton {
                 let day = 0;
                 let week = 0;
                 let month = 0;
+                let all = 0;
                 for (const session of root.activeSessions) {
                     if (String(session.phase) !== "focus" || String(session.tagId ?? "") !== String(tag.id))
                         continue;
-                    const key = root.dateKey(new Date(Number(session.endedAt ?? 0)));
-                    const seconds = Math.max(0, Number(session.durationSec ?? 0));
-                    if (key === root.todayKey)
-                        day += seconds;
-                    if (weekDays.indexOf(key) >= 0)
-                        week += seconds;
-                    if (key >= monthStart && key <= root.todayKey)
-                        month += seconds;
+                    // Split at midnight so a session that crosses into a new day
+                    // only publishes the seconds that belong to each period.
+                    for (const part of root.splitSessionByDay(session)) {
+                        const seconds = Math.max(0, Number(part.seconds ?? 0));
+                        if (part.key === root.todayKey)
+                            day += seconds;
+                        if (weekDays.indexOf(part.key) >= 0)
+                            week += seconds;
+                        if (part.key >= monthStart && part.key <= root.todayKey)
+                            month += seconds;
+                        all += seconds;
+                    }
                 }
                 return {
                     id: String(tag.id),
@@ -1807,7 +2237,8 @@ Singleton {
                     updatedAt: Number(tag.updatedAt ?? 0),
                     day: day,
                     week: week,
-                    month: month
+                    month: month,
+                    all: all
                 };
             });
     }
@@ -1836,7 +2267,8 @@ Singleton {
                     updatedAt: { integerValue: String(Number(tag.updatedAt ?? 0)) },
                     day: { integerValue: String(Number(tag.day ?? 0)) },
                     week: { integerValue: String(Number(tag.week ?? 0)) },
-                    month: { integerValue: String(Number(tag.month ?? 0)) }
+                    month: { integerValue: String(Number(tag.month ?? 0)) },
+                    all: { integerValue: String(Number(tag.all ?? 0)) }
                 }
             }
         };
@@ -1853,7 +2285,8 @@ Singleton {
             updatedAt: root.firestoreInt(fields, "updatedAt"),
             day: root.firestoreInt(fields, "day"),
             week: root.firestoreInt(fields, "week"),
-            month: root.firestoreInt(fields, "month")
+            month: root.firestoreInt(fields, "month"),
+            all: root.firestoreInt(fields, "all")
         };
     }
 
@@ -1927,7 +2360,8 @@ Singleton {
                 month: local
                     ? (sameMonth ? Math.max(Number(local.month ?? 0), Number(remoteTag?.month ?? 0))
                         : Number(local.month ?? 0))
-                    : (sameMonth ? Number(remoteTag?.month ?? 0) : 0)
+                    : (sameMonth ? Number(remoteTag?.month ?? 0) : 0),
+                all: Math.max(Number(local?.all ?? 0), Number(remoteTag?.all ?? 0))
             }));
         }
         return out;

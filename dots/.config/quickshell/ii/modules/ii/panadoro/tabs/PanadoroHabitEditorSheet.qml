@@ -24,6 +24,7 @@ ClockSheet {
     property string categoryId: ""
     property var dayFlags: [true, true, true, true, true, true, true]
     property int targetValue: 1
+    property int weeklyTimes: 0
     property string unit: Translation.tr("times")
     property string time: ""
     property string note: ""
@@ -42,6 +43,7 @@ ClockSheet {
         root.icon = String(habit.icon ?? "check_circle");
         root.categoryId = String(habit.categoryId ?? "");
         root.targetValue = Math.max(1, Number(habit.target ?? 1));
+        root.weeklyTimes = Math.max(0, Math.min(7, Number(habit.weeklyTimes ?? 0)));
         root.unit = String(habit.unit ?? Translation.tr("times"));
         root.time = String(habit.time ?? "");
         root.note = String(habit.note ?? "");
@@ -59,13 +61,15 @@ ClockSheet {
 
     function save(): void {
         const days = root.dayFlags.map((on, index) => on ? index : -1).filter(index => index >= 0);
+        const weekly = root.weeklyTimes > 0;
         const draft = {
             name: root.name.trim().length > 0 ? root.name.trim() : Translation.tr("New habit"),
             icon: root.icon,
             categoryId: root.categoryId,
             days: days.length > 0 ? days : [0, 1, 2, 3, 4, 5, 6],
-            target: Math.max(1, root.targetValue),
-            unit: root.unit.trim().length > 0 ? root.unit.trim() : Translation.tr("times"),
+            target: weekly ? 1 : Math.max(1, root.targetValue),
+            unit: weekly ? "times" : (root.unit.trim().length > 0 ? root.unit.trim() : Translation.tr("times")),
+            weeklyTimes: weekly ? Math.max(1, Math.min(7, root.weeklyTimes)) : 0,
             time: root.time.trim(),
             note: root.note.trim()
         };
@@ -132,6 +136,33 @@ ClockSheet {
     StyledText {
         Layout.leftMargin: 4
         Layout.topMargin: 4
+        text: Translation.tr("Schedule")
+        font.pixelSize: PanadoroStyle.textSmall
+        font.weight: Font.DemiBold
+        color: PanadoroStyle.colOnSurfaceVariant
+    }
+
+    Flow {
+        Layout.fillWidth: true
+        spacing: PanadoroStyle.gapSmall
+
+        PanadoroChoiceChip {
+            label: Translation.tr("Certain days")
+            selected: root.weeklyTimes === 0
+            onTriggered: root.weeklyTimes = 0
+        }
+
+        PanadoroChoiceChip {
+            label: Translation.tr("Times a week")
+            selected: root.weeklyTimes > 0
+            onTriggered: root.weeklyTimes = root.weeklyTimes > 0 ? root.weeklyTimes : 3
+        }
+    }
+
+    StyledText {
+        Layout.leftMargin: 4
+        Layout.topMargin: 4
+        visible: root.weeklyTimes === 0
         text: Translation.tr("Days")
         font.pixelSize: PanadoroStyle.textSmall
         font.weight: Font.DemiBold
@@ -140,12 +171,66 @@ ClockSheet {
 
     ClockDayChips {
         Layout.fillWidth: true
+        visible: root.weeklyTimes === 0
         days: root.dayFlags
         onToggled: day => root.toggleDay(day)
     }
 
     Rectangle {
         Layout.fillWidth: true
+        visible: root.weeklyTimes > 0
+        implicitHeight: weeklyRow.implicitHeight + 20
+        radius: PanadoroStyle.radiusSmall
+        color: PanadoroStyle.colField
+
+        RowLayout {
+            id: weeklyRow
+            anchors {
+                fill: parent
+                leftMargin: 12
+                rightMargin: 10
+            }
+            spacing: PanadoroStyle.gap
+
+            MaterialShapeWrappedMaterialSymbol {
+                text: "date_range"
+                iconSize: 18
+                padding: 8
+                shape: "Cookie4Sided"
+                color: PanadoroStyle.colPrimaryContainer
+                colSymbol: PanadoroStyle.colOnPrimaryContainer
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+
+                StyledText {
+                    text: Translation.tr("Days a week")
+                    font.pixelSize: PanadoroStyle.textNormal
+                    font.weight: Font.DemiBold
+                    color: PanadoroStyle.colOnSurface
+                }
+
+                StyledText {
+                    text: Translation.tr("Any days you like — one tick marks a day done")
+                    font.pixelSize: PanadoroStyle.textSmall
+                    color: PanadoroStyle.colSubtext
+                }
+            }
+
+            ClockStepper {
+                value: Math.max(1, root.weeklyTimes)
+                from: 1
+                to: 7
+                onMoved: value => root.weeklyTimes = value
+            }
+        }
+    }
+
+    Rectangle {
+        Layout.fillWidth: true
+        visible: root.weeklyTimes === 0
         implicitHeight: targetRow.implicitHeight + 20
         radius: PanadoroStyle.radiusSmall
         color: PanadoroStyle.colField
@@ -197,6 +282,7 @@ ClockSheet {
 
     ClockFormField {
         symbol: "straighten"
+        visible: root.weeklyTimes === 0
         shapeKind: MaterialShape.Shape.Cookie4Sided
         caption: Translation.tr("Unit")
         placeholder: Translation.tr("times")

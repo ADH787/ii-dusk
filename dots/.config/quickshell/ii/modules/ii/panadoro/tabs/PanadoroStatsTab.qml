@@ -17,18 +17,27 @@ Item {
     property real layoutWidth: root.width
     property ClockSidePanel panels: null
 
-    property int rangeDays: 7
+    property int rangeId: 7
     property string chartMode: "tags"
+    readonly property int rangeDays: root.rangeId === -1
+        ? PanadoroService.allTimeDays() : Math.max(1, root.rangeId)
+    readonly property int chartDays: Math.min(root.rangeDays, 90)
+    readonly property string rangeLabel: root.rangeId === 1
+        ? Translation.tr("today")
+        : root.rangeId === 7 ? Translation.tr("this week")
+        : root.rangeId === 30 ? Translation.tr("this month")
+        : Translation.tr("all time")
 
     readonly property real padding: root.compact ? PanadoroStyle.pagePadding : PanadoroStyle.pagePaddingWide
     readonly property real contentWidth: root.layoutWidth - root.padding * 2
     readonly property var ranges: [
-        { id: 7, label: Translation.tr("7 days") },
-        { id: 30, label: Translation.tr("30 days") },
-        { id: 90, label: Translation.tr("90 days") }
+        { id: 1, label: Translation.tr("Daily") },
+        { id: 7, label: Translation.tr("Week") },
+        { id: 30, label: Translation.tr("Month") },
+        { id: -1, label: Translation.tr("All time") }
     ]
-    readonly property var series: PanadoroService.dailyFocusSeries(root.rangeDays)
-    readonly property var tagSeries: PanadoroService.dailyTagFocusSeries(root.rangeDays)
+    readonly property var series: PanadoroService.dailyFocusSeries(root.chartDays)
+    readonly property var tagSeries: PanadoroService.dailyTagFocusSeries(root.chartDays)
     readonly property var breakSeries: root.series.map(day => ({
         date: day.date,
         label: day.label,
@@ -86,12 +95,12 @@ Item {
                 color: item.tag ? PanadoroStyle.tagColor(item.tag) : themeAccent
             }));
     }
-    readonly property int labelEvery: root.rangeDays <= 7 ? 1 : root.rangeDays <= 30 ? 3 : 14
-    readonly property int tagChartDays: Math.min(root.rangeDays, 30)
+    readonly property int labelEvery: root.chartDays <= 7 ? 1 : root.chartDays <= 30 ? 3 : 14
+    readonly property int tagChartDays: Math.min(root.chartDays, 30)
     readonly property int tagChartLabelEvery: root.tagChartDays <= 7 ? 1 : root.tagChartDays <= 14 ? 2 : 5
-    readonly property string subtitle: Translation.tr("%1 focused across %2 days")
-        .arg(PanadoroStyle.durationShort(root.focusMinutes))
-        .arg(String(root.rangeDays))
+    readonly property string subtitle: root.rangeId === 1
+        ? Translation.tr("%1 focused today").arg(PanadoroStyle.durationShort(root.focusMinutes))
+        : Translation.tr("%1 focused across %2 days").arg(PanadoroStyle.durationShort(root.focusMinutes)).arg(String(root.rangeDays))
 
     StyledFlickable {
         id: flick
@@ -128,10 +137,10 @@ Item {
                         PanadoroChoiceChip {
                             required property var modelData
                             label: String(modelData.label ?? "")
-                            selected: root.rangeDays === Number(modelData.id)
+                            selected: root.rangeId === Number(modelData.id)
                             colSelected: PanadoroStyle.colPrimary
                             colOnSelected: PanadoroStyle.colOnPrimary
-                            onTriggered: root.rangeDays = Number(modelData.id)
+                            onTriggered: root.rangeId = Number(modelData.id)
                         }
                     }
                 }
@@ -595,55 +604,91 @@ Item {
                         Repeater {
                             model: root.habits
 
-                            RowLayout {
-                                id: habitRow
+                            ColumnLayout {
+                                id: habitItem
                                 required property var modelData
+                                property bool heatOpen: false
                                 Layout.fillWidth: true
-                                spacing: PanadoroStyle.gapSmall
+                                spacing: PanadoroStyle.gapTiny
 
-                                MaterialShapeWrappedMaterialSymbol {
-                                    text: String(habitRow.modelData.habit?.icon ?? "check_circle")
-                                    iconSize: 15
-                                    padding: 6
-                                    shape: "Cookie4Sided"
-                                    color: PanadoroStyle.colPrimaryContainer
-                                    colSymbol: PanadoroStyle.colOnPrimaryContainer
-                                }
-
-                                StyledText {
+                                RowLayout {
+                                    id: habitRow
                                     Layout.fillWidth: true
-                                    text: String(habitRow.modelData.name ?? "")
-                                    elide: Text.ElideRight
-                                    font.pixelSize: PanadoroStyle.textNormal
-                                    color: PanadoroStyle.colOnSurface
-                                }
+                                    spacing: PanadoroStyle.gapSmall
 
-                                StyledText {
-                                    text: habitRow.modelData.due > 0
-                                        ? String(habitRow.modelData.done) + "/" + String(habitRow.modelData.due) : "—"
-                                    font.pixelSize: PanadoroStyle.textSmall
-                                    color: PanadoroStyle.colSubtext
-                                }
+                                    MaterialShapeWrappedMaterialSymbol {
+                                        text: String(habitItem.modelData.habit?.icon ?? "check_circle")
+                                        iconSize: 15
+                                        padding: 6
+                                        shape: "Cookie4Sided"
+                                        color: PanadoroStyle.colPrimaryContainer
+                                        colSymbol: PanadoroStyle.colOnPrimaryContainer
+                                    }
 
-                                Rectangle {
-                                    implicitWidth: 70
-                                    implicitHeight: 7
-                                    radius: 4
-                                    color: PanadoroStyle.colField
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: String(habitItem.modelData.name ?? "")
+                                        elide: Text.ElideRight
+                                        font.pixelSize: PanadoroStyle.textNormal
+                                        color: PanadoroStyle.colOnSurface
+                                    }
+
+                                    StyledText {
+                                        text: habitItem.modelData.due > 0
+                                            ? String(habitItem.modelData.done) + "/" + String(habitItem.modelData.due) : "—"
+                                        font.pixelSize: PanadoroStyle.textSmall
+                                        color: PanadoroStyle.colSubtext
+                                    }
 
                                     Rectangle {
-                                        width: Math.max(parent.height, parent.width * Number(habitRow.modelData.rate ?? 0))
-                                        height: parent.height
-                                        radius: parent.radius
-                                        color: Number(habitRow.modelData.rate ?? 0) >= 1
-                                            ? PanadoroStyle.colSuccess : PanadoroStyle.colPrimary
+                                        implicitWidth: 70
+                                        implicitHeight: 7
+                                        radius: 4
+                                        color: PanadoroStyle.colField
+
+                                        Rectangle {
+                                            width: Math.max(parent.height, parent.width * Number(habitItem.modelData.rate ?? 0))
+                                            height: parent.height
+                                            radius: parent.radius
+                                            color: Number(habitItem.modelData.rate ?? 0) >= 1
+                                                ? PanadoroStyle.colSuccess : PanadoroStyle.colPrimary
+                                        }
+                                    }
+
+                                    PanadoroFlame {
+                                        count: Number(habitItem.modelData.streak ?? 0)
+                                        colFlame: PanadoroStyle.colTertiary
+                                        iconSize: 13
                                     }
                                 }
 
-                                PanadoroFlame {
-                                    count: Number(habitRow.modelData.streak ?? 0)
-                                    colFlame: PanadoroStyle.colTertiary
-                                    iconSize: 13
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: PanadoroStyle.gapSmall
+
+                                    PanadoroChoiceChip {
+                                        label: habitItem.heatOpen ? Translation.tr("Hide heatmap") : Translation.tr("Heatmap")
+                                        selected: habitItem.heatOpen
+                                        onTriggered: habitItem.heatOpen = !habitItem.heatOpen
+                                    }
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: Translation.tr("Last 12 weeks")
+                                        font.pixelSize: PanadoroStyle.textSmall
+                                        color: PanadoroStyle.colSubtext
+                                    }
+                                }
+
+                                PanadoroHeatmap {
+                                    Layout.alignment: Qt.AlignLeft
+                                    Layout.preferredHeight: implicitHeight
+                                    visible: habitItem.heatOpen
+                                    values: PanadoroService.habitHeatmapWeeks(12, String(habitItem.modelData.habit?.id ?? ""))
+                                    colAccent: PanadoroStyle.colPrimary
+                                    cellSize: 14
+                                    cellGap: 2
+                                    showLabels: false
                                 }
                             }
                         }
