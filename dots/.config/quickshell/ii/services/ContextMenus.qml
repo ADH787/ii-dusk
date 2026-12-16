@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import qs
 import qs.modules.common
 
@@ -34,11 +33,11 @@ Singleton {
 
     // ── Dismissal ────────────────────────────────────────────────────────────
     // A menu is about what was under the pointer on THIS workspace. When the
-    // workspace changes (Super+number, a touchpad swipe, a special workspace)
-    // every open menu closes and lets go of its focus grab, instead of
-    // floating over windows it has nothing to do with. Menus whose state
-    // lives in GlobalStates are closed here; the rest listen for
-    // `dismissAllRequested`.
+    // workspace changes every open menu closes and lets go of its focus grab;
+    // shell.qml calls this on Hyprland's workspace events (it lives there so
+    // the standalone apps can load this service without a Hyprland
+    // connection). Menus whose state lives in GlobalStates are closed here;
+    // the rest listen for `dismissAllRequested`.
     signal dismissAllRequested()
     function dismissAll(): void {
         GlobalStates.closeDesktopMenu();
@@ -47,24 +46,6 @@ Singleton {
         if (GlobalStates.editBarMenuOpen)
             GlobalStates.closeEditBarMenu();
         root.dismissAllRequested();
-    }
-    Connections {
-        target: Hyprland
-        function onRawEvent(event) {
-            if (event.name === "activespecialv2") {
-                root.dismissAll();
-                return;
-            }
-            if (event.name !== "workspacev2")
-                return;
-            // Focus moving to a monitor whose workspace is already on screen
-            // (the click that opened a menu there) is not a switch. Read before
-            // HyprlandData refreshes: its update is an async hyprctl call.
-            const id = parseInt(String(event.data).split(",")[0]);
-            const onScreen = (HyprlandData.monitors ?? []).some(m => m?.activeWorkspace?.id === id);
-            if (!onScreen)
-                root.dismissAll();
-        }
     }
 
     // ── Metrics ──────────────────────────────────────────────────────────────
@@ -319,6 +300,44 @@ Singleton {
                 { "id": "pin", "symbol": "push_pin", "title": "Pin" },
                 { "id": "separator", "separator": true },
                 { "id": "appEntries", "symbol": "list", "title": "The app's own entries", "block": true }
+            ]
+        },
+        // The Files app (apps/filemanager): its menus open in its own window,
+        // through FileManagerMenuHost. Entries the place rules out (the Trash,
+        // a file vs a folder, a read-only folder) are simply not live there.
+        {
+            "id": "fileManagerTask",
+            "groups": true,
+            "name": "Files: workspace task",
+            "icon": "task_alt",
+            "description": "The ⋮ menu on a task card in a Files workspace",
+            "entries": [
+                { "id": "dueToday", "symbol": "today", "title": "Due today" },
+                { "id": "dueTomorrow", "symbol": "event", "title": "Due tomorrow" },
+                { "id": "due3", "symbol": "date_range", "title": "Due in 3 days" },
+                { "id": "due7", "symbol": "calendar_month", "title": "Due in 7 days" },
+                { "id": "clearDue", "symbol": "event_busy", "title": "Clear due date" },
+                { "id": "separator", "separator": true },
+                { "id": "attach", "symbol": "attach_file", "title": "Attach a workspace file", "block": true },
+                { "id": "separator-2", "separator": true },
+                { "id": "move", "symbol": "arrow_forward", "title": "Move to another column", "block": true },
+                { "id": "separator-3", "separator": true },
+                { "id": "remove", "symbol": "delete", "title": "Delete task" }
+            ]
+        },
+        {
+            "id": "fileManagerWorkspaceFile",
+            "groups": true,
+            "name": "Files: workspace file",
+            "icon": "attach_file",
+            "description": "The ⋮ menu on a file linked to a Files workspace",
+            "entries": [
+                { "id": "open", "symbol": "open_in_new", "title": "Open" },
+                { "id": "reveal", "symbol": "my_location", "title": "Reveal in folder" },
+                { "id": "newTab", "symbol": "tab", "title": "Open folder in new tab" },
+                { "id": "separator", "separator": true },
+                { "id": "task", "symbol": "add_task", "title": "Create task card with file" },
+                { "id": "remove", "symbol": "link_off", "title": "Remove from workspace" }
             ]
         },
         {

@@ -772,7 +772,7 @@ ApplicationWindow {
                 }
             }
 
-            M3EGroupedMenu {
+            FileManagerMenuHost {
                 id: contextMenu
                 mirrored: Translation.isRtl
             }
