@@ -236,6 +236,7 @@ Item {
                         visible: status === Loader.Ready
 
                         readonly property string pageFile: paneBox.isSmartPage ? "../hubs/SmartView.qml" :
+                            paneBox.loc.startsWith("space:") ? "../hubs/FolderSpaceView.qml" :
                             ({
                                 home: "../home/HomeView.qml",
                                 repos: "../git/ReposPane.qml",

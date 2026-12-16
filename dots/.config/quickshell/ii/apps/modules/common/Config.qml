@@ -23,6 +23,7 @@ Singleton {
     // stays out of the app's heap.
     readonly property var sections: [
         "appearance", "interactions", "language", "time", "apps", "userProfile",
+        "appIcons",
         "googleDrive", // read-only: Home Cloud card shows the shell's last backup state
         "calendar", "calendarApp", "modes.enable", "modes.modes", "todo.provider", "cheatsheet.timetableTodayFirst", "cheatsheet.enableTimetable",
         "iiTools.calendar", // read-only: which phone calendars show, colors, write access
@@ -59,6 +60,12 @@ Singleton {
     // Kept so code written for the shell's Config still runs; nothing is written.
     property bool blockWrites: true
     property int readWriteDelay: 0
+
+    /** Themed icon the user chose for a shell app; "" when unset or missing from the theme. */
+    function appIconUrl(appId) {
+        const name = root.options?.appIcons?.[appId] ?? "";
+        return name ? Quickshell.iconPath(name, true) : "";
+    }
 
     function load(content: string): void {
         let parsed;

@@ -202,7 +202,19 @@ Singleton {
     /// The shell's own windowed apps. Search lists them as apps rather than as actions.
     readonly property var appIds: ["notes", "clock", "panadoro", "weather", "soundscapes", "qanun", "calculator", "quickshare", "syncplay", "easyEffects", "usage", "modes", "downloads", "mixer", "packages", "anki", "books", "mediator", "bluetoothManager", "patchbay", "torrents", "diwan", "quran", "music", "monitor", "audioRecorder", "camera", "audioPlayer", "fileManager", "wikipedia", "youtube", "discordoVoice", "health", "email", "calendar", "gamecenter", "gallery", "vitals", "disks", "texteditor"]
 
-    readonly property var actions: TouchGestureActionRegistry.actions.concat(root.extraActions).map(action => Object.assign({}, action, {
+    function themedLogos(actionId) {
+        const url = Config.appIconUrl(actionId);
+        return url ? {
+            themeIcon: Config.options.appIcons[actionId],
+            customLogo: url,
+            customLogoFallback: url,
+            customMonoLogo: url,
+            customMonoLogoFallback: url,
+            customIiPackLogo: ""
+        } : {};
+    }
+
+    readonly property var actions: TouchGestureActionRegistry.actions.concat(root.extraActions).map(action => Object.assign({}, action, root.themedLogos(action.id), {
         keywords: action.keywords ?? root.keywordsFor(action),
         app: root.appIds.includes(action.id),
         prominent: action.prominent === true,

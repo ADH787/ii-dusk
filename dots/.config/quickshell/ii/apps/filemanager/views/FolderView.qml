@@ -725,6 +725,33 @@ FocusScope {
             root.applyPendingReveal();
             root.ensureVisible(root.visibleItems.findIndex(e => e.path === path));
         }
+        // A side sheet or the rail started (or turned back). Nothing has moved yet at this
+        // instant, so the occupied width still matches the pane's laid-out width.
+        function onPanesPushTargetChanged() {
+            if (FileManagerStyle.reducedMotion)
+                return;
+            fileGrid.reflowing = true;
+            reflowTimer.restart();
+            fileGrid.latchPush();
+        }
+        function onPanesPushOccupiedChanged() {
+            if (root.store.panesPushOccupied === root.store.panesPushTarget)
+                fileGrid.pushWidth = NaN;
+        }
+    }
+    // A resize during a push moves the end width too.
+    Connections {
+        target: root.Window.window
+        function onWidthChanged() {
+            if (!isNaN(fileGrid.pushWidth))
+                fileGrid.latchPush();
+        }
+    }
+    // Spans a push (elementMove), while tiles glide to their final slots.
+    Timer {
+        id: reflowTimer
+        interval: Appearance.animation.elementMove.duration + 100
+        onTriggered: fileGrid.reflowing = false
     }
     Connections {
         target: FileManagerService
@@ -1587,18 +1614,38 @@ FocusScope {
             GridView {
                 id: fileGrid
                 visible: root.viewMode === "grid" && root.visibleItems.length > 0
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.leftMargin: root.split ? 12 : 20
-                anchors.rightMargin: root.split ? 12 : 20
+                // Sized for where a side sheet's or the rail's slide ends (panes share the row
+                // equally), so columns re-deal once instead of on every frame; the pane clips any
+                // overhang. Taken once: the pane's laid-out width trails the animated sheet widths
+                // by a frame, so a live sum drifts across column boundaries mid-slide.
+                property real pushWidth: NaN
+                width: isNaN(pushWidth) ? Math.max(0, parent.width - 2 * anchors.leftMargin) : pushWidth
+                function latchPush(): void {
+                    const p = (root.store?.panesPushOccupied ?? 0) - (root.store?.panesPushTarget ?? 0);
+                    pushWidth = p === 0 ? NaN : Math.max(0, parent.width - 2 * anchors.leftMargin + p / (root.split ? 2 : 1));
+                }
                 bottomMargin: 96
                 clip: true
                 cacheBuffer: 180
                 reuseItems: true
                 interactive: false
+                property bool reflowing: false
 
                 readonly property int cols: Math.max(1, Math.floor(width / (root.tileSize + 14)))
+                readonly property int labelHeight: root.tileSize < 110 ? 38 : 54
                 cellWidth: Math.floor(width / cols)
-                cellHeight: Math.round(cellWidth + (root.tileSize < 110 ? 38 : 54))
+                cellHeight: Math.round(cellWidth + labelHeight)
+
+                // Eased to the new cell size during a re-deal, centred in its cell meanwhile.
+                property real tileWidth: cellWidth
+                Behavior on tileWidth {
+                    enabled: fileGrid.reflowing
+                    NumberAnimation { duration: Appearance.animation.elementMoveSmall.duration; easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.animationCurves.expressiveEffects }
+                }
                 model: ScriptModel {
                     objectProp: "path"
                     values: root.viewMode === "grid" ? root.shownItems : []
@@ -1638,11 +1685,13 @@ FocusScope {
                 delegate: FileTileDelegate {
                     required property var modelData
                     required property int index
-                    width: fileGrid.cellWidth
-                    height: fileGrid.cellHeight
+                    width: fileGrid.tileWidth
+                    height: Math.round(fileGrid.tileWidth + fileGrid.labelHeight)
+                    slotShift: (fileGrid.cellWidth - fileGrid.tileWidth) / 2
                     item: modelData
                     itemIndex: index
                     tileSize: root.tileSize
+                    glide: fileGrid.reflowing
                     selected: !!root.selMap[modelData.path]
                     cut: !!root.cutMap[modelData.path]
                     dropOver: root.overFolderPath === modelData.path
@@ -1898,20 +1947,35 @@ FocusScope {
     }
 
     // ── Bottom-left status corner pill (when nothing selected) ──────────
-    Rectangle {
+    // Opens the folder's space page. Remote and phone folders are left out: `du`
+    // walks the whole tree whatever the depth, which is slow over the network.
+    RippleButton {
+        id: statusPill
+        readonly property bool canMeasure: root.canWrite && !root.loc.startsWith("/run/user/")
+            && root.loc.indexOf("/gvfs/") < 0 && root.loc.indexOf("/ii-tools/") < 0
         visible: root.selList.length === 0
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 16
         implicitHeight: 32
-        implicitWidth: statusRow.implicitWidth + 24
-        radius: 16
-        color: Qt.alpha(FileManagerStyle.colSurfaceHigh, 0.92)
+        buttonRadius: 16
+        // A Control stretches its contentItem, so the padding, not anchors, centres the row.
+        horizontalPadding: 12
+        verticalPadding: 0
+        colBackground: Qt.alpha(FileManagerStyle.colSurfaceHigh, 0.92)
+        colBackgroundHover: canMeasure ? Qt.alpha(FileManagerStyle.colSurfaceHighest, 0.92) : colBackground
+        rippleEnabled: canMeasure
+        pointingHandCursor: canMeasure
         z: 20
+        onClicked: if (canMeasure) root.store.navigate("space:" + root.loc, root.paneIndex)
 
-        Row {
+        StyledToolTip {
+            extraVisibleCondition: statusPill.canMeasure
+            text: Translation.tr("See what takes space here")
+        }
+
+        contentItem: Row {
             id: statusRow
-            anchors.centerIn: parent
             spacing: 8
 
             MaterialSymbol {
